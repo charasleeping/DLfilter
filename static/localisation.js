@@ -87,10 +87,10 @@ const localisation = {
         zh_TW: "尚未選擇。"
     },
     genre_title: {
-        en_US: localisation_words.genre.en_US_plural_capital,
-        ja_JP: localisation_words.genre.ja_JP,
-        zh_CN: localisation_words.genre.zh_CN,
-        zh_TW: localisation_words.genre.zh_TW
+        en_US: `Preferred ${localisation_words.genre.en_US_plural}`,
+        ja_JP: `好みの${localisation_words.genre.ja_JP}`,
+        zh_CN: `偏好的${localisation_words.genre.zh_CN}`,
+        zh_TW: `偏好的${localisation_words.genre.zh_TW}`
     },
     workformat_title: {
         en_US: localisation_words.workformat.en_US_plural_capital,
@@ -105,10 +105,10 @@ const localisation = {
         zh_TW: `選擇${localisation_words.workformat.zh_TW}`
     },
     included_genres_title: {
-        en_US: `Included ${localisation_words.genre.en_US_plural}`,
-        ja_JP: `含まれる${localisation_words.genre.ja_JP}`,
-        zh_CN: `包含的${localisation_words.genre.zh_CN}`,
-        zh_TW: `包含的${localisation_words.genre.zh_TW}`
+        en_US: `Required ${localisation_words.genre.en_US_plural}`,
+        ja_JP: `必須${localisation_words.genre.ja_JP}`,
+        zh_CN: `必须包含的${localisation_words.genre.zh_CN}`,
+        zh_TW: `必須包含的${localisation_words.genre.zh_TW}`
     },
     excluded_genres_title: {
         en_US: `Excluded ${localisation_words.genre.en_US_plural}`,
@@ -195,10 +195,16 @@ const localisation = {
         zh_TW: "下載數"
     },
     dlcount_label_0: {
-        en_US: "*Changing the value may lower the accuracy of the result.",
-        ja_JP: "※変更すると結果が精度が低くなる可能性があります。",
-        zh_CN: "※更改该值可能会降低搜索的精确度。",
-        zh_TW: "※更改該值可能會降低搜尋的精確度。"
+        en_US: "Left favors works with fewer downloads. Right favors more downloads. The center uses similarity alone.",
+        ja_JP: "左はダウンロード数が少ない作品、右は多い作品を優先します。中央では類似度だけで順位が決まります。",
+        zh_CN: "向左优先展示下载量较少的作品，向右优先展示下载量较多的作品。居中时仅按相似度排序。",
+        zh_TW: "向左優先顯示下載量較少的作品，向右優先顯示下載量較多的作品。置中時僅按相似度排序。"
+    },
+    popularity_weight_hint: {
+        en_US: "Left favors rarer genres. Right favors common genres. The center gives each genre equal weight.",
+        ja_JP: "左は珍しいジャンル、右は一般的なジャンルを重視します。中央ではすべて同じ重みです。",
+        zh_CN: "向左更看重冷门类型，向右更看重常见类型。居中时各类型权重相同。",
+        zh_TW: "向左更重視冷門類型，向右更重視常見類型。置中時各類型權重相同。"
     },
     dlcount_label_1: {
         en_US: "Lower",
@@ -780,3 +786,183 @@ const localisation_options = {
         zh_TW: "DLsite限定"
     },
 }
+// Unified search labels in the same order as the language button.
+Object.assign(localisation, {
+  "copy_tags": {
+    "en_US": "Copy tags from a work",
+    "ja_JP": "作品からタグを追加",
+    "zh_CN": "从作品添加标签",
+    "zh_TW": "從作品加入標籤"
+  },
+  "copy_button": {
+    "en_US": "Copy",
+    "ja_JP": "コピー",
+    "zh_CN": "复制",
+    "zh_TW": "複製"
+  },
+  "product_id": {
+    "en_US": "Product ID",
+    "ja_JP": "作品番号",
+    "zh_CN": "作品编号",
+    "zh_TW": "作品編號"
+  },
+  "product_id_invalid": {
+    "en_US": "Enter an RJ, BJ or VJ ID with 6 or 8 digits.",
+    "ja_JP": "RJ・BJ・VJ と6桁または8桁の数字を入力してください。",
+    "zh_CN": "请输入 RJ、BJ 或 VJ 加六位或八位数字。",
+    "zh_TW": "請輸入 RJ、BJ 或 VJ 加六位或八位數字。"
+  },
+  "product_search_placeholder": {
+    "en_US": "Title, circle or product ID",
+    "ja_JP": "作品名・サークル名・作品番号",
+    "zh_CN": "作品名、社团名或作品编号",
+    "zh_TW": "作品名、社團名或作品編號"
+  },
+  "no_copy_tags": {
+    "en_US": "This work has no available genres to copy.",
+    "ja_JP": "この作品には追加できるタグがありません。",
+    "zh_CN": "此作品没有可添加的标签。",
+    "zh_TW": "此作品沒有可加入的標籤。"
+  },
+  "reference_work": {
+    "en_US": "Reference work",
+    "ja_JP": "参照作品",
+    "zh_CN": "参考作品",
+    "zh_TW": "參考作品"
+  },
+  "clear_reference": {
+    "en_US": "Clear reference work",
+    "ja_JP": "参照作品を解除",
+    "zh_CN": "清除参考作品",
+    "zh_TW": "清除參考作品"
+  },
+  "scoring_hint": {
+    "en_US": "Select genres to rank by similarity. Popularity weights apply when genres are selected.",
+    "ja_JP": "タグを選ぶと類似度順に表示します。人気度の重みはタグ選択時に適用されます。",
+    "zh_CN": "选择标签可按相似度排序；热门度权重仅在选有标签时生效。",
+    "zh_TW": "選擇標籤可依相似度排序；熱門度權重僅在選有標籤時生效。"
+  },
+  "selected_genres_hint": {
+    "en_US": "All selected search genres contribute. Only the first five required or excluded genres apply.",
+    "ja_JP": "検索タグはすべて使用します。必須・除外タグはそれぞれ最初の5件を使います。",
+    "zh_CN": "所有搜索标签均参与评分。必含和排除标签分别仅使用前五个。",
+    "zh_TW": "所有搜尋標籤均參與評分。必含和排除標籤分別僅使用前五個。"
+  },
+  "unified_hint": {
+    "en_US": "Keywords and filters apply together. Leave keywords and genres empty to browse newest works.",
+    "ja_JP": "キーワードと条件を組み合わせて検索します。キーワードとタグが空の場合は新着順です。",
+    "zh_CN": "关键词与筛选条件共同生效。留空关键词和标签可浏览最新作品。",
+    "zh_TW": "關鍵字與篩選條件共同生效。留空關鍵字和標籤可瀏覽最新作品。"
+  },
+  "unified_welcome": {
+    "en_US": "Search by keywords, genres, or product ID.",
+    "ja_JP": "キーワード・タグ・作品番号で検索しましょう。",
+    "zh_CN": "通过关键词、标签或作品编号搜索。",
+    "zh_TW": "透過關鍵字、標籤或作品編號搜尋。"
+  },
+  "date_label": {
+    "en_US": "After <span id=\"date-range-time\"></span>",
+    "ja_JP": "<span id=\"date-range-time\"></span>以降",
+    "zh_CN": "<span id=\"date-range-time\"></span>之后",
+    "zh_TW": "<span id=\"date-range-time\"></span>之後"
+  },
+  "work_not_in_local_db": {
+    "en_US": "This product ID is not in the local catalogue. Collect or update its source first.",
+    "ja_JP": "この作品番号はローカルカタログにありません。対象のデータを収集・更新してください。",
+    "zh_CN": "本地目录没有此作品编号，请先收集或更新相应来源。",
+    "zh_TW": "本機目錄沒有此作品編號，請先收集或更新相應來源。"
+  }
+});
+
+localisation.welcome_links = {"en_US": "Search by {keywords}, {genres}, or {formats}.", "ja_JP": "{keywords}・{genres}・{formats}で検索しましょう。", "zh_CN": "通过{keywords}、{genres}或{formats}搜索。", "zh_TW": "透過{keywords}、{genres}或{formats}搜尋。"};
+localisation.welcome_link_labels = {"en_US": {"keywords": "keywords", "genres": "genres", "formats": "product formats"}, "ja_JP": {"keywords": "キーワード", "genres": "ジャンル", "formats": "作品形式"}, "zh_CN": {"keywords": "关键词", "genres": "分类", "formats": "作品形式"}, "zh_TW": {"keywords": "關鍵字", "genres": "分類", "formats": "作品形式"}};
+
+const card_labels = {
+    "score": {
+        "en_US": "Similarity",
+        "ja_JP": "類似度",
+        "zh_CN": "相似度",
+        "zh_TW": "相似度"
+    },
+    "details": {
+        "en_US": "Work details",
+        "ja_JP": "作品詳細",
+        "zh_CN": "作品详情",
+        "zh_TW": "作品詳情"
+    },
+    "option": {
+        "en_US": "Work feature",
+        "ja_JP": "作品の特徴",
+        "zh_CN": "作品特征",
+        "zh_TW": "作品特色"
+    },
+    "NM": {
+        "en_US": "No dialogue",
+        "ja_JP": "言語不要",
+        "zh_CN": "无需语言",
+        "zh_TW": "無語言需求"
+    },
+    "SND": {
+        "en_US": "Audio",
+        "ja_JP": "音声",
+        "zh_CN": "音频",
+        "zh_TW": "音訊"
+    },
+    "MS2": {
+        "en_US": "Music",
+        "ja_JP": "音楽",
+        "zh_CN": "音乐",
+        "zh_TW": "音樂"
+    },
+    "MV2": {
+        "en_US": "Video",
+        "ja_JP": "動画",
+        "zh_CN": "视频",
+        "zh_TW": "影片"
+    },
+    "WPD": {
+        "en_US": "PDF document",
+        "ja_JP": "PDF文書",
+        "zh_CN": "PDF文档",
+        "zh_TW": "PDF 文件"
+    },
+    "WAP": {
+        "en_US": "Android app",
+        "ja_JP": "Androidアプリ",
+        "zh_CN": "安卓应用",
+        "zh_TW": "Android 應用程式"
+    }
+};
+
+Object.assign(localisation, {
+    "clear_add": {
+        "en_US": "Clear all preferred genres",
+        "ja_JP": "好みのジャンルをすべて解除",
+        "zh_CN": "清除所有偏好类型",
+        "zh_TW": "清除所有偏好類型"
+    },
+    "clear_included": {
+        "en_US": "Clear all required genres",
+        "ja_JP": "必須ジャンルをすべて解除",
+        "zh_CN": "清除所有必需类型",
+        "zh_TW": "清除所有必要類型"
+    },
+    "clear_excluded": {
+        "en_US": "Clear all excluded genres",
+        "ja_JP": "除外ジャンルをすべて解除",
+        "zh_CN": "清除所有排除类型",
+        "zh_TW": "清除所有排除類型"
+    },
+    "clear_formats": {
+        "en_US": "Clear all product formats",
+        "ja_JP": "作品形式をすべて解除",
+        "zh_CN": "清除所有作品形式",
+        "zh_TW": "清除所有作品形式"
+    },
+    "random_hint": {
+        "en_US": "Preferred genres sort your random picks by similarity.",
+        "ja_JP": "ランダムに選んだ作品を好みのジャンルとの類似度順に表示します。",
+        "zh_CN": "随机抽选后按与偏好类型的相似度排序。",
+        "zh_TW": "隨機抽選後依與偏好類型的相似度排序。"
+    }
+});
