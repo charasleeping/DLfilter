@@ -238,8 +238,15 @@ test('theme spreads from its button in both directions and respects reduced moti
     expect(await page.evaluate(() => window.themeSpreads.length)).toBe(2);
 });
 
-test('result thumbnail links to the work and badge captions follow the pointer', async ({ page }) => {
+test('result thumbnail links and badge captions work while the flag polyfill is unavailable', async ({ page }) => {
+    await page.route("https://fonts.googleapis.com/**", route => route.abort());
+    let flagRequest;
+    await page.route('https://cdn.skypack.dev/country-flag-emoji-polyfill', route => {
+        flagRequest = route;
+    });
     await open(page);
+    await expect.poll(() => Boolean(flagRequest)).toBe(true);
+    await flagRequest.abort();
     await page.locator('#search-btn').click();
     await page.locator('.work-card').first().waitFor();
     await page.evaluate(() => {
@@ -250,7 +257,10 @@ test('result thumbnail links to the work and badge captions follow the pointer',
     await expect(card.locator('.work-thumb > a')).toHaveAttribute('href', 'https://www.dlsite.com/books/work/=/product_id/BJ123456.html');
     const korean = card.locator('[aria-label$="Korean"]');
     await card.locator('.card-details-toggle').hover();
-    await card.locator('.work-badge-container').evaluate(row => { row.style.width = '130px'; });
+    await card.locator('.work-badge-container').evaluate(row => {
+        row.style.width = '130px';
+        row.style.fontFamily = 'sans-serif';
+    });
     const slots = card.locator('.overlay-tag');
     const positions = () => slots.evaluateAll(nodes => nodes.map(node => [node.offsetLeft, node.offsetTop]));
     const before = await positions();
