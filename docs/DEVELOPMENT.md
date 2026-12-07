@@ -4,7 +4,7 @@ DLFilter collects DLsite catalogue data and serves one Search interface through 
 
 ## Current development state
 
-The unified search and BJ/VJ implementation was developed on 2026-11-15 from branch `release/2.0-update`, starting at `1d8964524f19637a3ccc6d5fa07aae8ce584ff4f`. The working tree uses package version 1.2.0 and displays 1.2 in the UI. The serving path has since been migrated to Rust. Python is used for maintenance, tests, and the opt-in private background-title helper. The four top-level READMEs were left unread during the original code-first analysis; the later installation task inspected and shortened the English README. Translated READMEs remain unchanged.
+The unified search and BJ/VJ implementation was developed on 2026-11-15 from branch `release/2.0-update`, starting at `1d8964524f19637a3ccc6d5fa07aae8ce584ff4f`. Release v1.2.1 updates the launcher and interface startup diagnostics. The serving path has since been migrated to Rust. Python is used for maintenance, tests, and the opt-in private background-title helper. The four top-level READMEs were left unread during the original code-first analysis; the later installation task inspected and shortened the English README. Translated READMEs remain unchanged.
 
 Pre-existing changes to the installer, its tests, and `.DS_Store` were preserved. The installer's optional-file support was extended further for source progress and checkpoints. No production catalogue backfill, SQLite replacement, release, or publication was performed.
 

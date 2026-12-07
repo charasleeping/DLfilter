@@ -2,7 +2,7 @@
 
 ## Native releases
 
-Extract the full platform ZIP to a writable folder, open its launcher, and complete setup at `http://localhost:8000/`. Windows uses `start.bat`; macOS uses `start.command`; Linux uses `./start.command`. Keep the window open. Stop with Ctrl-C or close it when finished. Nothing is installed globally.
+Extract the full platform ZIP to a writable folder, open its launcher, and complete setup at `http://localhost:8000/`. Windows uses `start.bat`; macOS uses `start.command`; Linux uses `./start.command`. Keep the window open. Stop with Ctrl-C or close it when finished. On macOS, extract the full folder into `~/Applications` if Terminal cannot read files in Downloads. Nothing is installed globally.
 
 The release must include `bin/dlfilter` (or `.exe`), the matching `bin/dlfilter-titles` helper, templates, and static files. Choose the matching processor architecture. The private helper contains Python but no model or scientific libraries. The project currently does not sign/notarize releases. OS launch policies can vary; consult your platform's official verification guidance rather than disabling security protections globally.
 

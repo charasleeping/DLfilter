@@ -11,10 +11,10 @@ The search server runs in Rust; the browser interface uses JavaScript. Normal us
 ## Install and launch
 
 1. Download the native ZIP matching your computer from [Releases](https://github.com/charasleeping/DLfilter/releases): Windows x64, Linux x64, macOS Apple Silicon (`arm64`), or macOS Intel (`x86_64`). Extract the entire archive to a writable folder.
-2. Open `start.bat` on Windows or `start.command` on macOS. On Linux, run `./start.command` from the extracted folder. The launcher opens DLFilter in your browser at **http://localhost:8000/**.
-3. On first launch, choose **Download catalogue** or **Import catalogue ZIP** in the browser. After setup prepares the search indexes, select **Start searching**.
+2. Open `start.bat` on Windows or `start.command` on macOS. On Linux, run `./start.command` from the extracted folder. On macOS, use `~/Applications` if Terminal cannot read the extracted files in Downloads. The launcher opens DLFilter in your browser at **http://localhost:8000/**.
+3. On first launch, choose **Download catalogue** or **Import catalogue ZIP** in the browser. Once the catalogue is ready, close the settings dialog to search.
 
-DLFilter 1.2 downloads the separate `works-serving.zip` catalogue hosted on the v2.0 release. For offline setup, download the catalogue yourself and choose **Import catalogue ZIP**. Older releases may use different installation instructions. See the [installation guide](docs/installation.md) for troubleshooting and legacy database conversion.
+DLFilter downloads the separate `works-serving.zip` catalogue hosted on the v2.0 release. For offline setup, download the catalogue yourself and choose **Import catalogue ZIP**. Older releases may use different installation instructions. See the [installation guide](docs/installation.md) for troubleshooting and legacy database conversion.
 
 Keep the launcher window open while using DLFilter. Closing it stops the server. You can launch again without reinstalling the catalogue. On macOS or Windows, an unsigned download may trigger an operating-system warning; use your platform's normal application-verification process. Releases are not currently signed or notarized.
 
@@ -22,7 +22,7 @@ The app download and catalogue are separate. Setup shows the source, destination
 
 ## Choose title languages
 
-In setup or **Catalogue settings**, select English, Traditional Chinese, or Simplified Chinese and choose **Save and collect in background**. Original titles and all translations already in the catalogue remain available.
+In setup or **Catalogue settings**, select English, Traditional Chinese, or Simplified Chinese and choose **Start collection**. Original titles and all translations already in the catalogue remain available.
 
 When selected translations are missing, DLFilter contacts DLsite in the background using its bundled helper. Collection can take hours. You can keep searching with existing titles; newly collected titles become searchable without restarting. A status indicator reports progress, and Catalogue settings lets you pause or resume. Completed work is saved between launches.
 
