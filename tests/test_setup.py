@@ -34,6 +34,9 @@ def wait_for(read, predicate=lambda value: value, timeout=20):
 @pytest.fixture
 def setup_server(tmp_path):
     root=tmp_path/'app';root.mkdir();(root/'scripts').mkdir()
+    project=Path(__file__).resolve().parents[1]
+    for folder in ('templates','static'):
+        shutil.copytree(project/folder,root/folder)
     # A bounded offline helper exercises exactly the packaged JSON-lines protocol.
     (root/'scripts/title_helper.py').write_text('import sys,json,time\nfor line in sys.stdin:\n t=json.loads(line); time.sleep(.1); print(json.dumps({"title":"Supplemental sunshine title"}),flush=True)\n')
     with socket.socket() as sock:
@@ -101,7 +104,7 @@ def install(request,headers,path):
 
 def test_clean_setup_security_import_and_repeat(setup_server,tmp_path):
     request,headers,root=setup_server
-    assert request('/').url.endswith('/setup')
+    assert 'id="catalogue-dialog"' in request('/').text
     assert not request('/api/setup/status').json()['ready']
     assert request('/api/setup/download',method='POST').status_code==403
     assert request('/api/setup/download',method='POST',headers={**headers,'Origin':'https://attacker.invalid'}).status_code==403
@@ -226,10 +229,48 @@ def test_pause_resume_preserves_completed_lookups(setup_server,tmp_path):
     paused=wait_for(lambda:request('/api/setup/status').json(),lambda s:s['titles']['state']=='paused')
     assert 1<=paused['titles']['done']<4
     assert paused['titles']['message']==''
+    request.restart()
+    reopened=request('/api/setup/status').json()
+    assert reopened['titles']['state']=='paused'
+    headers={'x-dlfilter-token':reopened['token']}
     request('/api/setup/titles',method='POST',headers=headers,json=payload)
     complete=wait_for(lambda:request('/api/setup/status').json(),lambda s:s['titles']['state']=='complete')
     assert complete['titles']['done']==4-paused['titles']['done']
     assert request('/api/search',params={'q':'Supplemental sunshine','ages':'000'}).json()['total']==4
+
+
+def test_terminate_preserves_catalogue_and_prior_titles(setup_server,tmp_path):
+    request,headers,root=setup_server
+    def multilingual(data):
+        with sqlite3.connect(data/'works.sqlite') as db:
+            db.execute("UPDATE maniax SET options='#JPN#ENG#' WHERE [index] IN ('RJ01000001','RJ01000002','RJ01000003','RJ01000004')")
+    assert install(request,headers,archive(tmp_path,multilingual))['ready']
+    payload={'languages':['ENG'],'enabled':True}
+    with sqlite3.connect(root/'cache'/'titles.sqlite') as db:
+        db.execute("CREATE TABLE IF NOT EXISTS collected_titles(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT,language TEXT,title TEXT,UNIQUE(id,language))")
+        db.execute("INSERT INTO collected_titles(id,language,title) VALUES ('prior','ENG','Existing')")
+    assert request('/api/setup/titles/terminate',method='POST',headers=headers).status_code==409
+    request('/api/setup/titles',method='POST',headers=headers,json=payload)
+    wait_for(lambda:request('/api/setup/status').json(),lambda s:s['titles']['done']>=1)
+    assert request('/api/setup/titles/pause',method='POST',headers=headers).ok
+    paused=wait_for(lambda:request('/api/setup/status').json(),lambda s:s['titles']['state']=='paused')
+    assert 1<=paused['titles']['done']<4
+    assert paused['titles']['message']==''
+    request.restart()
+    reopened=request('/api/setup/status').json()
+    assert reopened['titles']['state']=='paused'
+    headers={'x-dlfilter-token':reopened['token']}
+    sentinel=root/'presets'/'keep.txt'
+    sentinel.parent.mkdir(exist_ok=True)
+    sentinel.write_text('keep')
+    assert request('/api/setup/titles/terminate',method='POST',headers=headers).ok
+    assert request('/api/setup/status').json()['ready']
+    assert all((root/'data'/name).exists() for name in FILES)
+    with sqlite3.connect(root/'cache'/'titles.sqlite') as db:
+        assert db.execute("SELECT COUNT(*) FROM collected_titles WHERE id!='prior'").fetchone()[0]==0
+        assert db.execute("SELECT title FROM collected_titles WHERE id='prior'").fetchone()==('Existing',)
+    assert request('/api/search',params={'q':'Supplemental sunshine','ages':'000'}).json()['total']==0
+    assert sentinel.read_text()=='keep'
 
 
 def test_cancel_download_and_duplicate_submission(setup_server,tmp_path):

@@ -79,7 +79,8 @@
             transition: all 0.2s ease-in-out;
         }
     </style>
-<script defer src="/static/setup.js"></script>
+<link rel="stylesheet" href="/static/setup.css?v=inline-dialog-4"/>
+<script defer src="/static/setup.js?v=inline-dialog-5"></script>
 </head>
 <body>
 <header>
@@ -272,6 +273,15 @@
 </div>
 </div>
 <!-- language switch: cycles English, Japanese, Traditional Chinese, Simplified Chinese -->
+<button id="catalogue-download-button" class="btn btn-outline-dark btn-circle rounded-circle shadow-sm" type="button" aria-haspopup="dialog" aria-controls="catalogue-dialog" aria-label="Catalogue settings" title="Catalogue settings"><i class="fa-solid fa-gear" aria-hidden="true"></i></button>
+<dialog id="catalogue-dialog" aria-label="Catalogue settings"><button id="catalogue-close" type="button" aria-label="Close">×</button><div class="catalogue-content">
+<section aria-labelledby="catalogue-heading"><h2 id="catalogue-heading" data-i18n="catalogue">Catalogue</h2><p id="setup-coverage" data-i18n="coverage">Supported IDs: RJ, BJ and VJ. Available works and translated titles depend on the catalogue you install.</p><dl><dt data-i18n="destination">Save to</dt><dd id="setup-destination"></dd><dt data-i18n="source">Download source</dt><dd id="setup-source"></dd></dl>
+<div id="setup-install-actions"><button id="setup-download" type="button" data-i18n="download">Download catalogue</button><label class="file-label"><span data-i18n="import">Import catalogue ZIP</span><input id="setup-file" type="file" accept=".zip,application/zip"></label><p data-i18n="permission">Downloading contacts the source shown above and uses local disk space. Choose Download to continue, or import a ZIP you already have.</p></div>
+<div role="status" aria-live="polite"><p id="setup-install-status"></p><progress id="setup-progress" max="1" value="0" aria-label="Catalogue progress"></progress><p id="setup-error"></p></div><button id="setup-cancel" type="button" hidden data-i18n="cancel">Cancel installation</button>
+</section>
+<section aria-labelledby="titles-heading"><h2 id="titles-heading" data-i18n="titles">Preferred title languages</h2><fieldset><legend data-i18n="collect">Choose the languages you search in.</legend><label><input type="checkbox" name="title-language" value="ENG"> English</label><label><input type="checkbox" name="title-language" value="CHI_HANT"> 正體中文</label><label><input type="checkbox" name="title-language" value="CHI_HANS"> 简体中文</label></fieldset>
+<p><span data-i18n="consent">Collection contacts DLsite in the background. It can take hours.</span><br/><span data-i18n="whileCollecting">Keep DLFilter open and search using available titles meanwhile.</span></p><div class="collection-actions"><button id="setup-titles-start" disabled type="button">Start collection</button><button id="setup-terminate" type="button" hidden>Terminate</button></div><p id="setup-title-status" role="status" aria-live="polite"></p></section>
+</div></dialog>
 <button aria-label="Language: English" class="btn btn-outline-dark btn-circle rounded-circle shadow-sm" id="lang-toggle" title="Language: English" type="button"></button>
 <!-- theme switch -->
 <button aria-label="Switch to dark theme" class="btn btn-outline-dark btn-circle rounded-circle shadow-sm" id="dark-toggle" title="Switch to dark theme" type="button"></button>
@@ -303,7 +313,7 @@
 <!-- container for genres -->
 <div id="genre-selection-section"><div class="row">
 <div class="col mb-2 mt-2">
-<h5><i class="fa-solid fa-tags" id="genre-title-icon"></i> <span id="genre-title" tabindex="-1">Genres</span> <a class="btn btn-outline-primary btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="add" id="genre-add-btn" role="button"><i class="fa-solid fa-plus"></i></a><button aria-expanded="false" aria-label="Copy tags from a work" class="btn btn-outline-primary btn-add rounded-pill" id="copy-tags-btn" type="button"><i class="fa-regular fa-copy"></i></button></h5><div class="form-text mb-2" id="scoring-hint"></div><div class="form-text mb-2" id="reference-work" role="status"></div>
+<h6><i class="fa-solid fa-tags" id="genre-title-icon"></i> <span id="genre-title" tabindex="-1">Preferred genres</span> <button type="button" class="btn btn-outline-primary btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="add" id="genre-add-btn" role="button"><i class="fa-solid fa-plus"></i></button><button aria-expanded="false" aria-label="Copy tags from a work" class="btn btn-outline-primary btn-add rounded-pill" id="copy-tags-btn" type="button"><i class="fa-regular fa-copy"></i></button><button type="button" hidden data-clear-section="add" class="btn btn-outline-danger btn-add rounded-pill"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></h6><div class="form-text mb-2" id="scoring-hint"></div><div class="form-text mb-2" id="reference-work" role="status"></div>
 <div id="genre-add-container"></div>
 <div class="form-text focus-ring focus-ring-danger rounded-2" id="genre-add-container-hint" tabindex="-1">Not selected.</div>
 <hr/>
@@ -311,8 +321,7 @@
 </div><div class="" id="collapse-genres-container">
 <div class="row">
 <div class="col mb-2">
-<h6><i class="fa-solid fa-filter"></i> <span id="included-genre-title">Included
-                                            genres</span> <a class="btn btn-outline-success btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="included" role="button"><i class="fa-solid fa-plus"></i></a></h6>
+<h6><i class="fa-solid fa-filter"></i> <span id="included-genre-title">Required genres</span> <button type="button" class="btn btn-outline-success btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="included" role="button"><i class="fa-solid fa-plus"></i></button><button type="button" hidden data-clear-section="included" class="btn btn-outline-danger btn-add rounded-pill"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></h6>
 <div id="genre-included-container"></div>
 <div class="form-text" id="genre-included-container-hint">Not selected.</div>
 <hr/>
@@ -320,7 +329,7 @@
 </div>
 <div class="row">
 <div class="col mb-2">
-<h6><i class="fa-solid fa-filter-circle-xmark"></i> <span id="excluded-genre-title">Excluded genres</span> <a class="btn btn-outline-danger btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="excluded" role="button"><i class="fa-solid fa-plus"></i></a></h6>
+<h6><i class="fa-solid fa-filter-circle-xmark"></i> <span id="excluded-genre-title">Excluded genres</span> <button type="button" class="btn btn-outline-danger btn-add rounded-pill" data-bs-target="#genre-modal" data-bs-toggle="modal" data-genre-action="excluded" role="button"><i class="fa-solid fa-plus"></i></button><button type="button" hidden data-clear-section="excluded" class="btn btn-outline-danger btn-add rounded-pill"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></h6>
 <div id="genre-excluded-container"></div>
 <div class="form-text" id="genre-excluded-container-hint">Not selected.</div>
 <hr/>
@@ -332,8 +341,8 @@
 <div class="row" id="format-selection-section">
 <div class="col">
 <h5><i class="fa-solid fa-box-archive"></i> <span id="workformat-title" tabindex="-1">Categories</span>
-<a class="btn btn-outline-primary btn-add rounded-pill" data-bs-target="#workformat-modal" data-bs-toggle="modal" role="button"><i class="fa-solid fa-plus"></i></a>
-</h5>
+<button type="button" class="btn btn-outline-primary btn-add rounded-pill" data-bs-target="#workformat-modal" data-bs-toggle="modal" role="button"><i class="fa-solid fa-plus"></i></button>
+<button type="button" hidden data-clear-section="formats" class="btn btn-outline-danger btn-add rounded-pill"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></h5>
 <div id="workformat-add-container"></div>
 <div class="form-text focus-ring focus-ring-danger rounded-2" id="workformat-add-container-hint" tabindex="-1">Not selected.</div>
 <hr/>
@@ -350,11 +359,12 @@
 <h5><span class="form-check form-switch float-end mb-0"><input aria-label="Popularity weight" class="form-check-input" id="popularity-weight-enabled" role="switch" type="checkbox"/></span><i class="fa-solid fa-scale-unbalanced-flip"></i> <span id="popularity-weight-title">Popularity weight</span>
 <a aria-disabled="true" class="btn btn-outline-primary btn-add rounded-pill disabled" id="popularity-weight-reset-btn" role="button"><i class="fa-solid fa-arrow-rotate-left"></i></a>
 </h5>
+<div class="form-text" id="popularity-weight-hint">Left favors rarer genres. Right favors common genres. The center gives each genre equal weight.</div>
 <label class="form-label form-text row justify-content-between" for="popularity-weight-range">
 <div class="col-6" id="popularity-weight-label-1">Less popular</div>
 <div class="col-6 text-end" id="popularity-weight-label-2">Popular</div>
 </label>
-<input class="form-range" disabled="" id="popularity-weight-range" max="2" min="0" step="1" type="range" value="1"/>
+<input aria-describedby="popularity-weight-hint" class="form-range" disabled="" id="popularity-weight-range" max="2" min="0" step="1" type="range" value="1"/>
 </div>
 </div>
 <div class="row">
@@ -372,13 +382,12 @@
 <h5><span class="form-check form-switch float-end mb-0"><input aria-label="Download count" class="form-check-input" id="dlcount-range-enabled" role="switch" type="checkbox"/></span><i class="fa-solid fa-arrow-trend-up"></i> <span id="dlcount-range-title">Download count</span>
 <a aria-disabled="true" class="btn btn-outline-primary btn-add rounded-pill disabled" id="dlcount-reset-btn" role="button"><i class="fa-solid fa-arrow-rotate-left"></i></a>
 </h5>
+<div class="form-text" id="dlcount-range-label-0">Left favors works with fewer downloads. Right favors more downloads. The center uses similarity alone.</div>
 <label class="form-label form-text row justify-content-between" for="dlcount-range">
-<div class="col-12" id="dlcount-range-label-0">Changing the value may yield poor
-                                            search results.</div>
 <div class="col-6" id="dlcount-range-label-1">Lower</div>
 <div class="col-6 text-end" id="dlcount-range-label-2">Higher</div>
 </label>
-<input class="form-range" disabled="" id="dlcount-range" max="100" min="0" step="10" type="range" value="50"/>
+<input aria-describedby="dlcount-range-label-0" class="form-range" disabled="" id="dlcount-range" max="100" min="0" step="10" type="range" value="50"/>
 </div>
 </div>
 <div class="row">
@@ -452,9 +461,10 @@
 <button aria-label="Random picks" class="btn btn-outline-primary flex-fill" id="similar-random-btn" title="Random picks" type="button"><i class="fa-solid fa-dice"></i> <span id="similar-random-label">Random</span></button>
 </div>
 </div>
+<small id="random-hint" class="form-text"></small>
 <!-- version and credits -->
 <div class="panel-footer text-end mt-3">
-<small class="version-box" id="welcome-version">ver 2.0</small>
+<small class="version-box" id="welcome-version">ver 1.2</small>
 <div class="credits form-text" id="credits">Originally by <a href="https://github.com/snowmeow2/DLfilter" rel="noopener noreferrer" target="_blank">snowmeow2</a>. Revived by <a href="https://github.com/charasleeping/DLfilter" rel="noopener noreferrer" target="_blank">charasleeping</a>.</div>
 </div>
 </div>

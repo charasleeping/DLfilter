@@ -151,6 +151,7 @@ impl Cache {
 }
 type Flight = Arc<OnceLock<std::result::Result<Arc<Ranked>, String>>>;
 pub struct Engine {
+    title_rank: Vec<u32>,
     pub titles: Mutex<crate::titles::TitleIndex>,
     pub data: Snapshot,
     pub cfg: Config,
@@ -377,7 +378,12 @@ impl Engine {
         let text = readonly(&text_path)?;
         db.execute_batch("PRAGMA cache_size=-8192")?;
         text.execute_batch("PRAGMA cache_size=-8192")?;
+        let mut title_rank = vec![0; data.works.len()];
+        for (rank, &id) in data.title_order.iter().enumerate() {
+            title_rank[id as usize] = rank as u32;
+        }
         let engine = Self {
+            title_rank,
             titles: Mutex::new(crate::titles::TitleIndex::empty()?),
             data,
             cfg,
@@ -391,6 +397,13 @@ impl Engine {
         };
         engine.refresh_titles()?;
         Ok(engine)
+    }
+    pub fn reload_titles(&self) -> Result<()> {
+        let mut index = crate::titles::TitleIndex::empty()?;
+        index.load(self)?;
+        *lock(&self.titles) = index;
+        *lock(&self.cache) = Cache::default();
+        Ok(())
     }
     pub fn refresh_titles(&self) -> Result<()> {
         if lock(&self.titles).load(self)? {
@@ -524,9 +537,17 @@ impl Engine {
             let dates: RoaringBitmap = self.data.newest[..len].iter().copied().collect();
             result &= dates;
         }
+        if p.q.is_empty() || result.is_empty() {
+            return Ok(result);
+        }
         let extra = lock(&self.titles);
         let folded = fold(&p.q);
-        for term in folded.split_whitespace() {
+        let mut terms: Vec<_> = folded.split_whitespace().collect();
+        terms.sort_by_key(|term| term.chars().take(3).count() < 3);
+        for term in terms {
+            if result.is_empty() {
+                break;
+            }
             let id_matches: RoaringBitmap = if p.field == "all" || p.field == "id" {
                 let prefix = term.to_uppercase();
                 let begin = self.data.works.partition_point(|w| w.id < prefix);
@@ -614,6 +635,50 @@ impl Engine {
         lock(&self.flights).remove(&key);
         result.map_err(anyhow::Error::msg)
     }
+    fn scorer<'a>(
+        &'a self,
+        p: &'a Params,
+        selected: &[String],
+    ) -> Result<impl Fn(u32) -> Option<f64> + 'a> {
+        let n = self.data.genre_ids.len();
+        let mode = p.weight_func as usize - 1;
+        let a = &self.data.weights[mode];
+        let selected: Vec<usize> = selected
+            .iter()
+            .filter_map(|s| self.data.genre_ids.binary_search(s).ok())
+            .collect();
+        let mut qnorm = 0.;
+        for &i in &selected {
+            for &j in &selected {
+                qnorm += a[i] * a[j] * self.data.gram[i * n + j];
+            }
+        }
+        let qnorm = qnorm.max(0.).sqrt();
+        ensure!(qnorm.is_finite() && qnorm > 0., "Unusable scoring genres");
+        let dots: Vec<f64> = (0..n)
+            .map(|i| {
+                a[i] * selected
+                    .iter()
+                    .map(|&j| a[j] * self.data.gram[i * n + j])
+                    .sum::<f64>()
+                    / qnorm
+            })
+            .collect();
+        Ok(move |i| {
+            let w = &self.data.works[i as usize];
+            let norm = w.norms[mode];
+            if norm <= 0. || !norm.is_finite() {
+                return None;
+            }
+            let mut score = w.tags.iter().map(|&g| dots[g as usize]).sum::<f64>() / norm;
+            if p.dlcount != 50 {
+                let sigma = 2. * p.dlcount as f64 / 50. - 2.;
+                let y = (w.downloads + 1.).log10() - 2.09;
+                score *= ((2. * sigma * y - sigma * sigma) / 2.).min(0.).exp();
+            }
+            score.is_finite().then_some(score)
+        })
+    }
     fn compute(&self, p: &Params) -> Result<Ranked> {
         let mut eligible = self.eligible(p)?;
         let selected = split(&p.genres);
@@ -621,46 +686,10 @@ impl Engine {
             if let Some(i) = p.rj_id.as_ref().and_then(|s| self.ids.get(s)) {
                 eligible.remove(*i);
             }
-            let n = self.data.genre_ids.len();
-            let mode = p.weight_func as usize - 1;
-            let a = &self.data.weights[mode];
-            let selected: Vec<usize> = selected
+            let score = self.scorer(p, &selected)?;
+            let mut scored: Vec<_> = eligible
                 .iter()
-                .filter_map(|s| self.data.genre_ids.binary_search(s).ok())
-                .collect();
-            let mut qnorm = 0.;
-            for &i in &selected {
-                for &j in &selected {
-                    qnorm += a[i] * a[j] * self.data.gram[i * n + j];
-                }
-            }
-            let qnorm = qnorm.max(0.).sqrt();
-            ensure!(qnorm.is_finite() && qnorm > 0., "Unusable scoring genres");
-            let dots: Vec<f64> = (0..n)
-                .map(|i| {
-                    a[i] * selected
-                        .iter()
-                        .map(|&j| a[j] * self.data.gram[i * n + j])
-                        .sum::<f64>()
-                        / qnorm
-                })
-                .collect();
-            let mut scored: Vec<(u32, f64)> = eligible
-                .iter()
-                .filter_map(|i| {
-                    let w = &self.data.works[i as usize];
-                    let norm = w.norms[mode];
-                    if norm <= 0. || !norm.is_finite() {
-                        return None;
-                    }
-                    let mut score = w.tags.iter().map(|&g| dots[g as usize]).sum::<f64>() / norm;
-                    if p.dlcount != 50 {
-                        let sigma = 2. * p.dlcount as f64 / 50. - 2.;
-                        let y = (w.downloads + 1.).log10() - 2.09;
-                        score *= ((2. * sigma * y - sigma * sigma) / 2.).min(0.).exp();
-                    }
-                    score.is_finite().then_some((i, score))
-                })
+                .filter_map(|i| score(i).map(|v| (i, v)))
                 .collect();
             scored.sort_unstable_by(|(a, x), (b, y)| y.total_cmp(x).then(a.cmp(b)));
             let (ids, scores) = scored.into_iter().unzip();
@@ -670,21 +699,28 @@ impl Engine {
             })
         } else {
             let q = fold(&p.q).split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut ids: Vec<u32> = if q.is_empty() {
-                self.data
-                    .newest
-                    .iter()
-                    .copied()
-                    .filter(|i| eligible.contains(*i))
-                    .collect()
-            } else {
-                self.data
-                    .title_order
-                    .iter()
-                    .copied()
-                    .filter(|i| eligible.contains(*i))
-                    .collect()
-            };
+            let mut ids: Vec<u32> =
+                if q.is_empty() && eligible.len() as usize == self.data.works.len() {
+                    self.data.newest.clone()
+                } else if q.is_empty() {
+                    self.data
+                        .newest
+                        .iter()
+                        .copied()
+                        .filter(|i| eligible.contains(*i))
+                        .collect()
+                } else if eligible.len() as usize <= self.data.works.len() / 8 {
+                    let mut sparse: Vec<_> = eligible.iter().collect();
+                    sparse.sort_unstable_by_key(|i| self.title_rank[*i as usize]);
+                    sparse
+                } else {
+                    self.data
+                        .title_order
+                        .iter()
+                        .copied()
+                        .filter(|i| eligible.contains(*i))
+                        .collect()
+                };
             if !q.is_empty() {
                 let extra = lock(&self.titles);
                 let id = product_id(&q);
@@ -716,15 +752,24 @@ impl Engine {
             Ok(Ranked { ids, scores: None })
         }
     }
-    pub fn random(&self, p: &Params) -> Result<Vec<u32>> {
+    pub fn random(&self, p: &Params, rng: &mut impl rand::Rng) -> Result<Vec<(u32, Option<f64>)>> {
         use rand::seq::index::sample;
         let eligible = self.eligible(p)?;
         let len = eligible.len() as usize;
         let count = (p.count as usize).min(len);
-        Ok(sample(&mut rand::rng(), len, count)
+        let mut picks: Vec<_> = sample(rng, len, count)
             .iter()
-            .map(|i| eligible.select(i as u32).unwrap())
-            .collect())
+            .map(|i| (eligible.select(i as u32).unwrap(), None))
+            .collect();
+        let selected = split(&p.genres);
+        if !selected.is_empty() {
+            let score = self.scorer(p, &selected)?;
+            for (i, value) in &mut picks {
+                *value = score(*i);
+            }
+            picks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        }
+        Ok(picks)
     }
     pub fn hydrate(
         &self,
@@ -950,6 +995,54 @@ mod tests {
         };
         let e = Engine::load(cfg, false).unwrap();
         (dir, e, vectors)
+    }
+    #[test]
+    fn random_orders_only_the_seeded_sample() {
+        use rand::{SeedableRng, rngs::StdRng};
+        let (_dir, mut engine, _) = fixture();
+        // Two candidates have exactly equal similarity, two others have no score.
+        engine.data.works[1].tags = engine.data.works[0].tags.clone();
+        engine.data.works[1].norms = engine.data.works[0].norms;
+        for count in [2, 5] {
+            let p = Params {
+                count,
+                ages: "000".into(),
+                dlcount: 80,
+                weight_func: 2,
+                ..Default::default()
+            };
+            let selected = Params {
+                genres: Some(
+                    (1..=12)
+                        .map(|v| format!("{v:03}"))
+                        .collect::<Vec<_>>()
+                        .join("+"),
+                ),
+                ..p.clone()
+            };
+            let ranked = engine.ranked(&selected).unwrap();
+            let scored = Params {
+                rj_id: Some("BJ000001".into()),
+                ..selected
+            };
+            for seed in 0..20 {
+                let mut expected = engine.random(&p, &mut StdRng::seed_from_u64(seed)).unwrap();
+                for (id, score) in &mut expected {
+                    *score = ranked
+                        .ids
+                        .iter()
+                        .position(|v| v == id)
+                        .map(|i| ranked.scores.as_ref().unwrap()[i]);
+                }
+                expected.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                assert_eq!(
+                    engine
+                        .random(&scored, &mut StdRng::seed_from_u64(seed))
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
     }
     #[test]
     fn compact_scores_match_independent_vectors() {

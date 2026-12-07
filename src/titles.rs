@@ -98,7 +98,7 @@ impl TitleIndex {
     }
 }
 pub fn schema(db: &Connection) -> Result<()> {
-    db.execute_batch("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS collected_titles(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,language TEXT NOT NULL,title TEXT,UNIQUE(id,language));")?;
+    db.execute_batch("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS collection_session(active INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS current_collection(seq INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS collected_titles(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,language TEXT NOT NULL,title TEXT,UNIQUE(id,language));")?;
     Ok(())
 }
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]

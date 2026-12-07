@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,7 @@ pub struct Setup {
     app: RwLock<Option<Arc<api::App>>>,
     install: Mutex<Job>,
     title_job: Mutex<Job>,
+    collection_control: Mutex<()>,
     cancel: AtomicBool,
     title_stop: AtomicBool,
     child: Mutex<Option<std::process::Child>>,
@@ -63,6 +64,7 @@ impl Setup {
 }
 pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
     let recovery = recover_install(&cfg);
+    let recovered = recovery.is_ok();
     let token = format!("{:032x}", rand::random::<u128>());
     let saved_preferences = fs::read(cfg.cache.join("catalogue-settings.json"))
         .ok()
@@ -74,6 +76,7 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
         app: RwLock::new(None),
         install: Mutex::new(Job::default()),
         title_job: Mutex::new(Job::default()),
+        collection_control: Mutex::new(()),
         cancel: AtomicBool::new(false),
         title_stop: AtomicBool::new(false),
         child: Mutex::new(None),
@@ -82,13 +85,20 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
     if let Err(e) = recovery {
         state.update_install("error", "recover", &e.to_string());
     }
-    if state.cfg.database().exists() {
+    if recovered && state.cfg.database().exists() {
         state.update_install("running", "prepare", "");
         let s = state.clone();
         std::thread::spawn(move || load_engine(&s));
     }
     let router = Router::new()
-        .route("/setup", get(page))
+        .route(
+            "/setup",
+            get(|| async { axum::response::Redirect::temporary("/?catalogue=1") }),
+        )
+        .nest_service(
+            "/static",
+            tower_http::services::ServeDir::new(state.cfg.root.join("static")),
+        )
         .route("/api/setup/status", get(status))
         .route("/api/setup/download", post(download))
         .route(
@@ -98,6 +108,7 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
         .route("/api/setup/cancel", post(cancel))
         .route("/api/setup/titles", post(preferences))
         .route("/api/setup/titles/pause", post(pause_titles))
+        .route("/api/setup/titles/terminate", post(terminate_titles))
         .fallback(forward)
         .layer(DefaultBodyLimit::max(65536))
         .layer(middleware::from_fn_with_state(state.clone(), protect))
@@ -152,43 +163,23 @@ async fn protect(State(s): State<Arc<Setup>>, req: Request, next: Next) -> Respo
     }
     next.run(req).await
 }
-async fn page() -> Html<&'static str> {
-    Html(include_str!("../templates/setup.html"))
-}
 async fn status(State(s): State<Arc<Setup>>) -> Json<serde_json::Value> {
     Json(
         json!({"ready":s.app().is_some(),"token":s.token,"installation":lock(&s.install).clone(),"titles":lock(&s.title_job).clone(),"preferences":lock(&s.preferences).clone(),"destination":s.cfg.data,"source":std::env::var("DLFILTER_DB_MANIFEST_URL").unwrap_or(MANIFEST.into())}),
     )
 }
 async fn forward(State(s): State<Arc<Setup>>, req: Request) -> Response {
-    if req.uri().path() == "/static/setup.js" {
-        return (
-            [("content-type", "text/javascript; charset=utf-8")],
-            include_str!("../static/setup.js"),
-        )
-            .into_response();
-    }
-    if req.uri().path() == "/static/setup.css" {
-        return (
-            [("content-type", "text/css; charset=utf-8")],
-            include_str!("../static/setup.css"),
-        )
-            .into_response();
-    }
     if let Some(app) = s.app() {
         return api::router_shared(app).oneshot(req).await.unwrap();
     }
     if req.uri().path() == "/" {
-        let target = if s.cfg.database().is_file() && lock(&s.install).state == "running" {
-            "/setup?launch=1"
-        } else {
-            "/setup"
-        };
-        return axum::response::Redirect::temporary(target).into_response();
+        return api::search_page(&s.cfg.root, false)
+            .unwrap_or_else(|_| api::error(500, "interface", "Could not load search interface."));
     }
     api::error(503, "setup_required", "Complete catalogue setup first.")
 }
 fn begin(s: &Setup) -> Result<()> {
+    let _control = lock(&s.collection_control);
     ensure!(
         s.app().is_none(),
         "A catalogue is already active. Stop DLFilter before replacing it."
@@ -206,6 +197,20 @@ fn begin(s: &Setup) -> Result<()> {
 fn load_engine(s: &Arc<Setup>) {
     match Engine::load(s.cfg.clone(), false) {
         Ok(engine) => {
+            let _control = lock(&s.collection_control);
+            let checkpoint = s.cfg.cache.join("titles.sqlite");
+            if !lock(&s.preferences).enabled && checkpoint.is_file() {
+                let paused=crate::engine::readonly(&checkpoint).and_then(|db| Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM current_collection) OR EXISTS(SELECT 1 FROM collection_session)",[],|r|r.get::<_,bool>(0))?));
+                match paused {
+                    Ok(true) => lock(&s.title_job).state = "paused".into(),
+                    Ok(false) => (),
+                    Err(e) => {
+                        s.update_install("error", "prepare", &e.to_string());
+                        return;
+                    }
+                }
+            }
             *s.app.write().unwrap() = Some(api::new_app(engine));
             s.update_install("complete", "ready", "");
             if lock(&s.preferences).enabled {
@@ -469,6 +474,7 @@ async fn preferences(
     State(s): State<Arc<Setup>>,
     Json(mut p): Json<titles::Preferences>,
 ) -> Response {
+    let _control = lock(&s.collection_control);
     p.languages.sort();
     p.languages.dedup();
     if p.languages
@@ -498,6 +504,7 @@ fn stop_titles(s: &Setup) {
     }
 }
 async fn pause_titles(State(s): State<Arc<Setup>>) -> Response {
+    let _control = lock(&s.collection_control);
     let mut p = lock(&s.preferences).clone();
     p.enabled = false;
     if let Err(e) = titles::save_preferences(&s.pref_path(), &p) {
@@ -506,6 +513,32 @@ async fn pause_titles(State(s): State<Arc<Setup>>) -> Response {
     *lock(&s.preferences) = p;
     stop_titles(&s);
     Json(json!({"state":"paused"})).into_response()
+}
+async fn terminate_titles(State(s): State<Arc<Setup>>) -> Response {
+    let _control = lock(&s.collection_control);
+    if lock(&s.title_job).state != "paused" {
+        return api::error(
+            409,
+            "not_paused",
+            "Pause the collection before discarding its new titles.",
+        );
+    }
+    let Some(app) = s.app() else {
+        return api::error(409, "unavailable", "Catalogue is not ready.");
+    };
+    let Ok(_permits) = app.workers.clone().try_acquire_many_owned(2) else {
+        return api::error(409, "busy", "Search is busy. Retry shortly.");
+    };
+    let rollback = || -> Result<()> {
+        let db = ConnectionAlias::open(s.cfg.cache.join("titles.sqlite"))?;
+        db.execute_batch("BEGIN IMMEDIATE; DELETE FROM collected_titles WHERE seq IN (SELECT seq FROM current_collection); DELETE FROM current_collection; DELETE FROM collection_session; COMMIT;")?;
+        app.engine.reload_titles()
+    };
+    if let Err(e) = rollback() {
+        return api::error(500, "rollback_failed", &e.to_string());
+    }
+    *lock(&s.title_job) = Job::default();
+    Json(json!({"state":"removed"})).into_response()
 }
 fn start_titles(s: Arc<Setup>) {
     if s.app().is_none() {
@@ -524,7 +557,11 @@ fn start_titles(s: Arc<Setup>) {
     }
     s.title_stop.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
-        let result = collect_titles(&s);
+        let mut result = collect_titles(&s);
+        let _control = lock(&s.collection_control);
+        if result.is_ok() && !s.title_stop.load(Ordering::SeqCst) {
+            result = ConnectionAlias::open(s.cfg.cache.join("titles.sqlite")).and_then(|db| db.execute_batch("BEGIN IMMEDIATE; DELETE FROM current_collection; DELETE FROM collection_session; COMMIT")).map_err(Into::into);
+        }
         let mut j = lock(&s.title_job);
         j.state = if s.title_stop.load(Ordering::SeqCst) {
             "paused"
@@ -541,14 +578,37 @@ fn start_titles(s: Arc<Setup>) {
         }
     });
 }
+fn publish_collected(app: Arc<api::App>, changes: std::sync::mpsc::Receiver<()>) -> Result<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    while changes.recv().is_ok() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        for _ in 1..8 {
+            match changes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(()) => (),
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let permits = loop {
+            if let Ok(p) = app.workers.clone().try_acquire_many_owned(2) {
+                break p;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        app.engine.refresh_titles()?;
+        drop(permits);
+    }
+    Ok(())
+}
 fn collect_titles(s: &Arc<Setup>) -> Result<()> {
     let app = s.app().context("Catalogue is not ready")?;
     let prefs = lock(&s.preferences).clone();
+    let db = ConnectionAlias::open(s.cfg.cache.join("titles.sqlite"))?;
+    titles::schema(&db)?;
+    db.execute("INSERT OR IGNORE INTO collection_session VALUES (1)", [])?;
     if prefs.languages.is_empty() {
         return Ok(());
     }
-    let db = ConnectionAlias::open(s.cfg.cache.join("titles.sqlite"))?;
-    titles::schema(&db)?;
     let source = crate::engine::readonly(&s.cfg.database())?;
     let cols: Vec<String> = source
         .prepare("PRAGMA table_info(maniax)")?
@@ -561,59 +621,46 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
             "NULL".into()
         }
     };
-    let sql = format!(
-        "SELECT [index],name,siteId,options,{},{},{} FROM maniax ORDER BY registDate DESC,[index]",
-        column("ENG"),
-        column("CHI_HANT"),
-        column("CHI_HANS")
-    );
-    let mut tasks = Vec::new();
-    for row in source.prepare(&sql)?.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<String>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            [
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-            ],
-        ))
-    })? {
-        let (id, original, site, options, existing) = row?;
-        let options = options.unwrap_or_default();
-        if !options.split('#').any(|v| v == "JPN") {
-            continue;
-        }
-        for (k, language) in ["ENG", "CHI_HANT", "CHI_HANS"].iter().enumerate() {
-            if !prefs.languages.iter().any(|l| l == language)
-                || !options.split('#').any(|v| v == *language)
-                || existing[k].as_ref().is_some_and(|s| !s.is_empty())
-            {
-                continue;
-            }
-            let done: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM collected_titles WHERE id=? AND language=?)",
-                rusqlite::params![id, language],
-                |r| r.get(0),
-            )?;
-            if !done {
-                let fallback = if id.starts_with("BJ") {
-                    "books"
-                } else if id.starts_with("VJ") {
-                    "pro"
-                } else {
-                    "maniax"
-                };
-                tasks.push(json!({"id":id,"original":original,"source":site.as_deref().unwrap_or(fallback),"language":language}));
-            }
+    source.execute(
+        "ATTACH DATABASE ? AS checkpoint",
+        [s.cfg
+            .cache
+            .join("titles.sqlite")
+            .to_str()
+            .context("Invalid cache path")?],
+    )?;
+    // Materialize a stable pending queue on disk so collection can commit checkpoints
+    // independently while consuming one row at a time.
+    source.execute_batch(
+        "PRAGMA temp_store=FILE; CREATE TEMP TABLE pending(id,original,site,language);",
+    )?;
+    let mut selects = Vec::new();
+    for lang in ["ENG", "CHI_HANT", "CHI_HANS"] {
+        if prefs.languages.iter().any(|l| l == lang) {
+            selects.push(format!("SELECT [index] AS id,name,siteId,'{lang}' AS language,registDate,{} AS priority FROM maniax
+                WHERE instr('#'||options||'#','#JPN#')>0 AND instr('#'||options||'#','#{lang}#')>0
+                  AND COALESCE({},'')='' AND NOT EXISTS
+                (SELECT 1 FROM checkpoint.collected_titles c WHERE c.id=maniax.[index] AND c.language='{lang}')",selects.len(),column(lang)));
         }
     }
-    lock(&s.title_job).total = tasks.len() as u64;
-    if tasks.is_empty() || s.title_stop.load(Ordering::SeqCst) {
+    let sql = format!(
+        "INSERT INTO pending SELECT id,name,siteId,language FROM ({}) ORDER BY registDate DESC,id,priority",
+        selects.join(" UNION ALL ")
+    );
+    source.execute(&sql, [])?;
+    let total: i64 = source.query_row("SELECT count(*) FROM pending", [], |row| row.get(0))?;
+    lock(&s.title_job).total = total as u64;
+    if total == 0 || s.title_stop.load(Ordering::SeqCst) {
         return Ok(());
     }
+    let mut statement =
+        source.prepare("SELECT id,original,site,language FROM pending ORDER BY rowid")?;
+    let tasks=statement.query_map([],|row|{
+        let id:String=row.get(0)?;
+        let site:Option<String>=row.get(2)?;
+        let fallback=if id.starts_with("BJ"){"books"}else if id.starts_with("VJ"){"pro"}else{"maniax"};
+        Ok(json!({"id":id,"original":row.get::<_,String>(1)?,"source":site.as_deref().unwrap_or(fallback),"language":row.get::<_,String>(3)?}))
+    })?;
     let executable = s.cfg.root.join("bin").join(if cfg!(windows) {
         "dlfilter-titles.exe"
     } else {
@@ -638,11 +685,14 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
     let mut input = child.stdin.take().context("Helper input missing")?;
     let mut output = BufReader::new(child.stdout.take().context("Helper output missing")?);
     *lock(&s.child) = Some(child);
+    let (changes, rx) = std::sync::mpsc::channel();
+    let publisher = std::thread::spawn(move || publish_collected(app, rx));
     let result = (|| -> Result<()> {
         for task in tasks {
             if s.title_stop.load(Ordering::SeqCst) {
                 break;
             }
+            let task = task?;
             writeln!(input, "{task}")?;
             input.flush()?;
             let mut line = String::new();
@@ -659,10 +709,18 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
                 "Invalid title helper response"
             );
             let title = response["title"].as_str();
-            db.execute(
+            let tx = db.unchecked_transaction()?;
+            let inserted = tx.execute(
                 "INSERT OR IGNORE INTO collected_titles(id,language,title) VALUES (?,?,?)",
                 rusqlite::params![task["id"].as_str(), task["language"].as_str(), title],
             )?;
+            if inserted == 1 {
+                tx.execute(
+                    "INSERT INTO current_collection VALUES (?)",
+                    [tx.last_insert_rowid()],
+                )?;
+            }
+            tx.commit()?;
             {
                 let mut j = lock(&s.title_job);
                 j.done += 1;
@@ -670,15 +728,9 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
                     j.added += 1;
                 }
             }
-            // A checkpoint is one committed lookup. Both search slots are held during publication.
-            let permits = loop {
-                if let Ok(p) = app.workers.clone().try_acquire_many_owned(2) {
-                    break p;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            };
-            app.engine.refresh_titles()?;
-            drop(permits);
+            if inserted == 1 && title.is_some() {
+                changes.send(())?;
+            }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
         Ok(())
@@ -688,6 +740,10 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
         let _ = child.kill();
         let _ = child.wait();
     }
+    drop(changes);
+    publisher
+        .join()
+        .map_err(|_| anyhow::anyhow!("Title publisher stopped"))??;
     result
 }
 use rusqlite::Connection as ConnectionAlias;

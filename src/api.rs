@@ -75,21 +75,24 @@ where
     }
 }
 async fn root(State(state): State<Arc<App>>) -> Response {
-    block(state, |s| {
-        let mut html = fs::read_to_string(s.engine.cfg.root.join("templates/index.html"))?;
-        for name in ["script.js", "localisation.js", "template.js", "style.css"] {
-            let version = fs::metadata(s.engine.cfg.root.join("static").join(name))?
-                .modified()?
-                .duration_since(UNIX_EPOCH)?
-                .as_secs();
-            html = html.replace(
-                &format!("{{{{ asset_url('{name}') }}}}"),
-                &format!("/static/{name}?v={version}"),
-            );
-        }
-        Ok(Html(html).into_response())
-    })
-    .await
+    block(state, |s| search_page(&s.engine.cfg.root, true)).await
+}
+pub fn search_page(root: &std::path::Path, ready: bool) -> anyhow::Result<Response> {
+    let mut html = fs::read_to_string(root.join("templates/index.html"))?;
+    if !ready {
+        html = html.replacen("<html ", "<html data-awaiting-catalogue ", 1);
+    }
+    for name in ["script.js", "localisation.js", "template.js", "style.css"] {
+        let version = fs::metadata(root.join("static").join(name))?
+            .modified()?
+            .duration_since(UNIX_EPOCH)?
+            .as_secs();
+        html = html.replace(
+            &format!("{{{{ asset_url('{name}') }}}}"),
+            &format!("/static/{name}?v={version}"),
+        );
+    }
+    Ok(Html(html).into_response())
 }
 async fn info(State(state): State<Arc<App>>) -> Response {
     block(state,|s|{let date:chrono::DateTime<chrono::Utc>=fs::metadata(s.engine.cfg.database())?.modified()?.into();Ok(Json(json!({"state":"success","length":s.engine.data.works.len(),"time":date.format("%Y-%m-%d %H:%M:%S").to_string()})).into_response())}).await
@@ -226,14 +229,24 @@ async fn random(State(state): State<Arc<App>>, RawQuery(raw): RawQuery) -> Respo
         Err(r) => return *r,
     };
     block(state, move |s| {
-        let indices = s.engine.random(&p)?;
+        let indices = s.engine.random(&p, &mut rand::rng())?;
         let ids: Vec<String> = indices
             .iter()
-            .map(|&i| s.engine.data.works[i as usize].id.clone())
+            .map(|&(i, _)| s.engine.data.works[i as usize].id.clone())
             .collect();
         let terms: Vec<String> = fold(&p.q).split_whitespace().map(str::to_owned).collect();
         let mut found = s.engine.hydrate(&ids, &terms, false)?;
-        let results: Vec<_> = ids.iter().filter_map(|id| found.remove(id)).collect();
+        let results: Vec<_> = ids
+            .iter()
+            .zip(indices)
+            .filter_map(|(id, (_, score))| {
+                let mut card = found.remove(id)?;
+                if let Some(score) = score {
+                    card["score"] = json!(score);
+                }
+                Some(card)
+            })
+            .collect();
         Ok(Json(json!({"state":"success","source":"local","results":results})).into_response())
     })
     .await

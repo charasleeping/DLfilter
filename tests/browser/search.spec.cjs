@@ -141,7 +141,7 @@ test('result copying preserves filters and never starts a search automatically',
     await expect(page.locator('#catalog-card-container .catalog-card')).toHaveCount(2);
     await page.locator('#catalog-card-container .catalog-card').filter({ hasText: 'Test Book' }).locator('.catalog-find-similar').click();
     await expect(page.locator('#reference-work')).toContainText('Test Book');
-    await expect(page.locator('.copy-tags-popover')).toBeVisible();
+    await expect(page.locator('.copy-tags-popover')).toBeHidden();
     await expect(page.locator('#genre-add-container button')).toHaveCount(12);
     await expect(page.locator('#catalog-query')).toHaveValue('Test');
     await expect(page.locator('#catalog-field')).toHaveValue('title');
@@ -185,6 +185,8 @@ test('language strip, theme graphics and welcome section highlights', async ({ p
     await page.locator('#dark-toggle').click();
     await expect(page.locator('#dark-toggle svg circle')).toHaveCount(0);
     await expect(page.locator('#dark-toggle svg path')).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.waitForFunction(() => !document.getAnimations().some(a => a.effect?.pseudoElement === '::view-transition-new(root)'));
     const targets = { keywords: 'catalog-search-form', genres: 'genre-selection-section', formats: 'format-selection-section' };
     for (const [term, id] of Object.entries(targets)) {
         const link = page.locator(`.welcome-hint-link[data-term=${term}]`);
@@ -235,3 +237,116 @@ test('theme spreads from its button in both directions and respects reduced moti
     await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'dark');
     expect(await page.evaluate(() => window.themeSpreads.length)).toBe(2);
 });
+
+test('result thumbnail links to the work and badge captions follow the pointer', async ({ page }) => {
+    await open(page);
+    await page.locator('#search-btn').click();
+    await page.locator('.work-card').first().waitFor();
+    await page.evaluate(() => {
+        const work = { index: 'BJ123456', siteId: 'books', name: 'Card preview', type: 'Book', options: ['KO_KR', 'ENG', 'JPN', 'FRA', 'ITA', 'GER'], tags: [] };
+        $('#catalog-card-container').empty().append(catalogCardTemplate(work, 'Copy tags'));
+    });
+    const card = page.locator('.work-card');
+    await expect(card.locator('.work-thumb > a')).toHaveAttribute('href', 'https://www.dlsite.com/books/work/=/product_id/BJ123456.html');
+    const korean = card.locator('[aria-label$="Korean"]');
+    await card.locator('.card-details-toggle').hover();
+    await card.locator('.work-badge-container').evaluate(row => { row.style.width = '130px'; });
+    const slots = card.locator('.overlay-tag');
+    const positions = () => slots.evaluateAll(nodes => nodes.map(node => [node.offsetLeft, node.offsetTop]));
+    const before = await positions();
+    expect(new Set(before.map(([, top]) => top)).size).toBeGreaterThan(1);
+    await korean.hover();
+    await expect(card.locator('.tag-caption')).toHaveText('🇰🇷 Korean');
+    await card.locator('[aria-label$="English"]').hover();
+    await expect(card.locator('.tag-caption')).toHaveText('🇺🇸 English');
+    expect(await positions()).toEqual(before);
+    await expect(card.locator('.work-info-container')).toHaveCSS('background-image', /linear-gradient/);
+    await expect(card.locator('.collapse')).toBeHidden();
+    await card.locator('.card-details-toggle').click();
+    await expect(card.locator('.collapse')).toBeVisible();
+});
+
+test('slider thumb animates between native stepped values', async ({ page }) => {
+    await open(page);
+    await page.locator('#advanced-panel-toggle').click();
+    await page.locator('#date-range-enabled').check();
+    const range = page.locator('#date-range');
+    await range.scrollIntoViewIfNeeded();
+    const thumb = range.locator('+ .thumb-path');
+    const position = () => thumb.evaluate(el => parseFloat(getComputedStyle(el, '::after').left));
+    const start = await position();
+    const box = await range.boundingBox();
+    await range.click({ position: { x: box.width - 2, y: box.height / 2 } });
+    const end = await thumb.evaluate(el => el.clientWidth);
+    expect(await position()).toBeLessThan(end);
+    await expect.poll(position).toBeCloseTo(end, 0);
+    expect(end).toBeGreaterThan(start);
+    await expect(page.locator('#dlcount-range')).toHaveAttribute('step', '10');
+    await expect(page.locator('#popularity-weight-range')).toHaveAttribute('step', '1');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await range.press('Home');
+    expect(await position()).toBe(0);
+});
+
+for (const width of [390, 1440]) {
+    test(`clear individual sections and rank random picks at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({width, height: 900});
+        await open(page);
+        const preset = {
+            genres: ['001'], included_genres: ['002'], excluded_genres: ['003'],
+            categories: ['MNG'], rj_id: 'BJ123456', q: 'Test',
+            popularity_weight: {enabled:true,value:2}, download_count: {enabled:true,value:70}
+        };
+        await page.locator('#preset-load-btn').click();
+        await page.locator('#preset-file-input').setInputFiles({
+            name: 'sections.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(preset))
+        });
+        await expect(page.locator('#preset-load-modal')).toBeHidden();
+        const labels = {
+            add: ['Clear all preferred genres', '好みのジャンルをすべて解除', '清除所有偏好類型', '清除所有偏好类型'],
+            included: ['Clear all required genres', '必須ジャンルをすべて解除', '清除所有必要類型', '清除所有必需类型'],
+            excluded: ['Clear all excluded genres', '除外ジャンルをすべて解除', '清除所有排除類型', '清除所有排除类型'],
+            formats: ['Clear all product formats', '作品形式をすべて解除', '清除所有作品形式', '清除所有作品形式']
+        };
+        for (let i=0; i<4; i++) {
+            for (const [group, translations] of Object.entries(labels)) {
+                const button = page.locator(`[data-clear-section="${group}"]`);
+                await expect(button).toHaveAccessibleName(translations[i]);
+                await expect(button).toHaveAttribute('title',translations[i]);
+            }
+            await page.locator('#lang-toggle').click();
+        }
+        let searches=0;
+        page.on('request', r => {if (r.url().includes('/api/search?')) searches++;});
+        const groups = ['included','excluded','formats','add'];
+        for (const [index, group] of groups.entries()) {
+            const clear=page.locator(`[data-clear-section="${group}"]`);
+            const trigger=group==='formats'?page.locator('[data-bs-target="#workformat-modal"]'):page.locator(`[data-genre-action="${group}"]`);
+            await clear.click();
+            await expect(trigger).toBeFocused();
+            await expect(clear).toBeHidden();
+            await expect(page.locator('[data-clear-section]:visible')).toHaveCount(3-index);
+            await trigger.click();
+            const picker=page.locator(group==='formats'?'#workformat-modal':'#genre-modal');
+            await expect(picker.locator('input:checked')).toHaveCount(0);
+            await picker.locator('.btn-close').click();
+            await expect(picker).toBeHidden();
+            if(group==='formats'){
+                const response=page.waitForResponse(r=>r.url().includes('/api/random?'));
+                await page.locator('#similar-random-btn').click();
+                const data=await (await response).json();
+                expect(data.results.some(w=>Number.isFinite(w.score))).toBe(true);
+                await expect(page.locator('.similarity-score').first()).toBeVisible();
+            }
+        }
+        expect(searches).toBe(0);
+        await page.reload();
+        await expect(page.locator('#copy-tags-btn')).toBeEnabled();
+        await expect(page.locator('[data-clear-section]:visible')).toHaveCount(0);
+        await expect(page.locator('#catalog-query')).toHaveValue('Test');
+        await expect(page.locator('#reference-work')).toContainText('BJ123456');
+        await expect(page.locator('#popularity-weight-enabled')).toBeDisabled();
+        await expect(page.locator('#popularity-weight-range')).toHaveValue('2');
+        await expect(page.locator('#dlcount-range')).toHaveValue('70');
+    });
+}

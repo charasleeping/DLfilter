@@ -82,4 +82,19 @@ def run(data, output, samples):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--data',type=Path,default=ROOT/'database');p.add_argument('--output',type=Path,default=ROOT/'benchmarks/local.json');p.add_argument('--samples',type=int,default=20);a=p.parse_args();run(a.data,a.output,a.samples)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--data', type=Path, default=ROOT/'database')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--baseline', type=Path)
+    p.add_argument('--candidate', type=Path)
+    p.add_argument('--workloads', default='id,prefix,rare,mixed,short,broad,deep,browse')
+    p.add_argument('--samples', type=int, default=30)
+    args = p.parse_args()
+    if bool(args.baseline) != bool(args.candidate):
+        p.error('Specify both --baseline and --candidate for a paired comparison')
+    if args.baseline:
+        from compare_search import compare
+        args.output=args.output or ROOT/'benchmarks/comparison.json'
+        compare(args)
+    else:
+        run(args.data, args.output or ROOT/'benchmarks/local.json', args.samples)

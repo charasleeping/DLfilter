@@ -87,7 +87,7 @@ Compose builds the image locally, binds port 8000 to localhost, mounts the catal
 - **Legacy ZIP rejected:** convert trusted local vectors using the instructions above, or use a serving bundle.
 - **Title helper missing:** extract the entire native release again. Source users can configure `DLFILTER_TITLE_PYTHON`.
 - **Background collection fails:** search still works. Retry from Catalogue settings; completed lookups will be skipped.
-- **Browser disconnects:** keep the launcher open. Setup can be reopened at `/setup`.
+- **Browser disconnects:** keep the launcher open. Reopen catalogue setup with the settings cog to the left of the language switch.
 
 ## Release preparation (maintainers)
 

@@ -4,7 +4,7 @@ DLFilter collects DLsite catalogue data and serves one Search interface through 
 
 ## Current development state
 
-The unified search and BJ/VJ implementation was developed on 2026-11-15 from branch `release/2.0-update`, starting at `1d8964524f19637a3ccc6d5fa07aae8ce584ff4f`. Package and UI versions are 2.1. The serving path has since been migrated to Rust. Python is used for maintenance, tests, and the opt-in private background-title helper. The four top-level READMEs were left unread during the original code-first analysis; the later installation task inspected and shortened the English README. Translated READMEs remain unchanged.
+The unified search and BJ/VJ implementation was developed on 2026-11-15 from branch `release/2.0-update`, starting at `1d8964524f19637a3ccc6d5fa07aae8ce584ff4f`. The working tree uses package version 1.2.0 and displays 1.2 in the UI. The serving path has since been migrated to Rust. Python is used for maintenance, tests, and the opt-in private background-title helper. The four top-level READMEs were left unread during the original code-first analysis; the later installation task inspected and shortened the English README. Translated READMEs remain unchanged.
 
 Pre-existing changes to the installer, its tests, and `.DS_Store` were preserved. The installer's optional-file support was extended further for source progress and checkpoints. No production catalogue backfill, SQLite replacement, release, or publication was performed.
 
@@ -42,7 +42,7 @@ Search does not crawl DLsite or load the sentence-transformer model. Explicitly 
 | `src/presets.rs` | Native preset validation and atomic persistence. |
 | `src/setup.rs` | First-run routing, streamed verified download/import, promotion journal, token/origin checks, job state, helper lifecycle and title collection controls. |
 | `src/titles.rs` | Supplemental title SQLite/checkpoints, in-memory trigram index and preference persistence. |
-| `templates/setup.html`, `static/setup.js`, `static/setup.css` | Four-language browser setup/settings and shared background progress link. |
+| `templates/index.html`, `static/setup.js`, `static/setup.css` | Four-language catalogue dialog and settings cog on the search page. |
 | `module/title_lookup.py`, `scripts/title_helper.py` | Shared title URL/result handling and private JSON-lines collector, frozen into native releases. |
 | `scripts/package_catalogue.py`, `scripts/package_release.py` | Portable serving ZIP/manifest generation and platform packaging/checksums. |
 | `scripts/smoke_helper.py`, `scripts/smoke_release.py` | Offline private-helper and extracted-release checks without system tools on PATH. |
@@ -75,7 +75,8 @@ Genre/format/option lists are `+`-joined strings. `rj_id` is retained as a compa
 - With keywords and no scoring genres, the order is exact ID, exact title/circle, title prefix, then remaining matches, with title/ID ties.
 - With neither keywords nor scoring genres, browse by release date descending, then product ID.
 - Responses include total and complete formatted rows for the requested page (default/max 48). Scored rows add `score`; unscored rows omit it. There is no 240-result ceiling on unified search.
-- `GET /api/random` samples uniformly without replacement from the eligible bitmap; it does not score or exclude the reference ID.
+- `GET /api/random` samples uniformly without replacement from the eligible bitmap; preferred genres optionally rank only the drawn works. The copied reference stays eligible; unscored works follow scored works in draw order.
+- Search and collection performance decisions, including rejected prototypes, are documented in the [benchmark review](../benchmarks/search-collection.md).
 - `POST /api/similarity` remains a compatibility adapter to the same native engine, preserving ranked ID/score pairs, timing/candidate information and the 240-result cap.
 - `GET /api/works` accepts repeated normalized `rj_id` parameters (max 50), includes `{}` for missing records, and returns `missing` IDs.
 - `GET /api/locale/{locale}` localizes genres/formats, falling back to English. Backend metadata includes Korean; the UI supports English, Japanese, Traditional Chinese and Simplified Chinese.
@@ -239,4 +240,4 @@ GitHub validation after the initial push: Linux and Apple Silicon packaged-app c
 
 ## v2.0 release preparation
 
-Publication was explicitly requested on 2026-11-15. Package/UI versions are aligned to 2.0.0/2.0 and the serving manifest is pinned to the v2.0 release, alongside its native app ZIPs. The legacy maintenance installer points to the existing `Databases/database.zip` asset. Native and serving ZIP checksums accompany their assets. The serving bundle retains the existing RJ-only coverage and does not imply a BJ/VJ backfill. The previously green cross-platform run is https://github.com/charasleeping/DLfilter/actions/runs/43716030293. No production catalogue regeneration is required for publication.
+Publication was explicitly requested on 2026-11-15. That release used package version 2.0.0 and displayed 2.0 in the UI. The serving manifest was published alongside its native app ZIPs and remains the default catalogue source for 1.2. The legacy maintenance installer points to the existing `Databases/database.zip` asset. Native and serving ZIP checksums accompany their assets. The serving bundle retains the existing RJ-only coverage and does not imply a BJ/VJ backfill. The previously green cross-platform run is https://github.com/charasleeping/DLfilter/actions/runs/43716030293. No production catalogue regeneration is required for publication.

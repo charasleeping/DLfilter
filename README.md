@@ -14,7 +14,7 @@ The search server runs in Rust; the browser interface uses JavaScript. Normal us
 2. Open `start.bat` on Windows or `start.command` on macOS. On Linux, run `./start.command` from the extracted folder. The launcher opens DLFilter in your browser at **http://localhost:8000/**.
 3. On first launch, choose **Download catalogue** or **Import catalogue ZIP** in the browser. After setup prepares the search indexes, select **Start searching**.
 
-The v2.0 release includes native apps and a separate `works-serving.zip` catalogue. Browser setup downloads that catalogue automatically; for offline setup, download it yourself and choose Import. Older releases may use different installation instructions. See the [installation guide](docs/installation.md) for troubleshooting and legacy database conversion.
+DLFilter 1.2 downloads the separate `works-serving.zip` catalogue hosted on the v2.0 release. For offline setup, download the catalogue yourself and choose **Import catalogue ZIP**. Older releases may use different installation instructions. See the [installation guide](docs/installation.md) for troubleshooting and legacy database conversion.
 
 Keep the launcher window open while using DLFilter. Closing it stops the server. You can launch again without reinstalling the catalogue. On macOS or Windows, an unsigned download may trigger an operating-system warning; use your platform's normal application-verification process. Releases are not currently signed or notarized.
 
@@ -34,7 +34,7 @@ This collects officially offered titles for existing works only. It does not tra
 - **Genres:** select genres to rank matching works by similarity. Use the circular copy button to add genres from an RJ/BJ/VJ ID, or choose **Copy tags** on a result. Copying preserves other filters and does not run a search.
 - **Included/excluded genres:** require or reject specific genres. These are hard filters, separate from similarity ranking.
 - **Product formats and advanced options:** narrow formats, age ratings, release dates, ratings, and content. With no format selected, all formats are eligible.
-- Leave keywords and scoring genres empty to browse newest matching works. **Random** uses current keywords and hard filters. **Reset** restores defaults.
+- Leave keywords and scoring genres empty to browse newest matching works. **Random** draws from the works matching your keywords and filters. Preferred genres sort the picks by similarity. **Reset** restores defaults.
 
 Settings are remembered in the same browser. The download/upload buttons save and load named presets; automatic preferences remain separate. Where available, cards offer an original/translated-title switch.
 

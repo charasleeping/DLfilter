@@ -6,7 +6,7 @@ const work_format_class = { Game: "primary", Manga: "success", "CG + Illustratio
 const rjid_regex = /^(?:RJ|BJ|VJ)(?:[0-9]{8}|[0-9]{6})$/;
 const normalizeProductId = value => String(value || "").normalize("NFKC").trim().toUpperCase();
 const page_size = 48;
-const version = "2.0";
+const version = "1.2";
 const popularity_weight_func = [1, 4, 2];
 const startDate = new Date(2000, 0, 1);
 const currentDate = new Date();
@@ -84,10 +84,15 @@ $(document).ready(function () {
         document.documentElement.dataset.bsTheme = theme;
         $("#dark-toggle").attr({ "aria-label": t(theme === "dark" ? "theme_to_light" : "theme_to_dark"), title: t(theme === "dark" ? "theme_to_light" : "theme_to_dark") })
             .html(`<svg class="theme-icon" viewBox="0 0 24 24" width="1.6em" height="1.6em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${theme === "dark" ? '<path d="M19.5 17.5A9 9 0 1 1 9.5 3.3C5 11 11 19 19.5 17.5Z"/>' : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'}</svg>`);
-        $("#dark-toggle, #lang-toggle").toggleClass("btn-outline-light", theme === "dark").toggleClass("btn-outline-dark", theme !== "dark");
+        $("#dark-toggle, #lang-toggle, #catalogue-download-button").toggleClass("btn-outline-light", theme === "dark").toggleClass("btn-outline-dark", theme !== "dark");
     }
     function refreshLabels() {
         setLocaleText(lang);
+        $("#random-hint").text(t("random_hint"));
+        $("[data-clear-section]").each(function () {
+            const label = t("clear_" + this.dataset.clearSection);
+            $(this).attr({ title: label, "aria-label": label });
+        });
         $("#search-title").html(`<i class="fa-solid fa-magnifying-glass"></i> ${localisation_words.search[lang]}`);
         $("#catalog-hint").html(t("unified_hint"));
         $("#catalog-query").attr("placeholder", t("product_search_placeholder"));
@@ -123,8 +128,31 @@ $(document).ready(function () {
             download_count: slider("dlcount-range-enabled", "dlcount-range"), ages: [1, 2, 3].map(i => $(`#age-checkbox-${i}`).prop("checked")),
             excluded_contents: [1, 2, 3, 4, 5].map(i => $(`#misc-checkbox-${i}`).prop("checked")), advanced_options_open: $("#advanced-options-panel").hasClass("show") };
     }
+    function positionThumb(input) {
+        const fraction = (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min));
+        input.parentElement.style.setProperty("--thumb-position", fraction * 100 + "%");
+    }
+    $(".advanced-option .form-range").each(function () {
+        $(this).wrap('<div class="animated-range"></div>').after('<span class="thumb-path" aria-hidden="true"></span>');
+        positionThumb(this);
+    }).on("input change", function () { positionThumb(this); });
     const default_preset = currentPreset();
+    function sectionSelection(group) {
+        return group === "formats" ? search_categories : search_genres[group];
+    }
+    $("[data-clear-section]").on("click", function () {
+        const group = this.dataset.clearSection;
+        sectionSelection(group).clear();
+        if (group === "formats") $("#categories-container input").prop("checked", false);
+        else if ($("#genre-modal").attr("data-action") === group) $("#genre-container input").prop("checked", false);
+        $(this).siblings("[data-bs-toggle=modal]").trigger("focus");
+        renderSelections();
+        changed();
+    });
     function renderSelections() {
+        $("[data-clear-section]").each(function () {
+            this.hidden = sectionSelection(this.dataset.clearSection).size === 0;
+        });
         for (const type of ["add", "included", "excluded"]) {
             const container = $(`#genre-${type}-container`).empty();
             search_genres[type].forEach(id => container.append($("<button>", { type: "button", class: `btn me-1 rounded-pill btn-genre ${genre_class[type]}`, "data-remove-genre": id, "data-type": type }).text(`${locale_data.genres[id].name} ×`)));
@@ -165,6 +193,7 @@ $(document).ready(function () {
             const option = p[key] || default_preset[key];
             $(`#${enabled}`).prop("checked", option.enabled === true);
             $(`#${range}`).val(Number.isFinite(Number(option.value)) ? Number(option.value) : default_preset[key].value);
+            positionThumb(document.getElementById(range));
         }
         for (const [key, count, prefix] of [["ages", 3, "age"], ["excluded_contents", 5, "misc"]]) {
             const flags = Array.isArray(p[key]) && p[key].length === count ? p[key] : default_preset[key];
@@ -217,28 +246,28 @@ $(document).ready(function () {
         $("#catalog-card-container, #catalog-pagination").empty();
         $("#catalog-status").text(t("catalog_searching")); $("#catalog-spinner").removeClass("d-none");
         const params = { ...query_snapshot, page, page_size, count: page_size };
-        if (random) { delete params.genres; delete params.rj_id; }
+        if (random) delete params.rj_id;
         $.ajax({ url: random ? "/api/random" : "/api/search", data: params, dataType: "json", timeout: 60000 })
             .done(data => { if (token !== request_id) return; if (data.state !== "success") { $("#catalog-status").text(t("catalog_error")); return; } view = data; renderView(); })
             .fail(() => { if (token === request_id) $("#catalog-status").text(t("catalog_error")); })
             .always(() => { if (token === request_id) $("#catalog-spinner").addClass("d-none"); });
     }
-    function copyTags(id) {
+    function copyTags(id, status = $("#rjid-work-name")) {
         const workno = normalizeProductId(id), token = ++copy_id;
-        if (!rjid_regex.test(workno)) { $("#rjid-work-name").text(t("product_id_invalid")); return; }
-        $("#rjid-work-name").text(t("catalog_searching"));
+        if (!rjid_regex.test(workno)) { status.text(t("product_id_invalid")); return; }
+        status.text(t("catalog_searching"));
         $.ajax({ url: "/api/works", data: { rj_id: workno }, dataType: "json", timeout: 10000 })
             .done(data => {
                 if (token !== copy_id) return;
-                if (data.state !== "success") { $("#rjid-work-name").text(t("catalog_error")); return; }
+                if (data.state !== "success") { status.text(t("catalog_error")); return; }
                 const work = data.works[workno];
-                if (!work || !work.index) { $("#rjid-work-name").text(t("work_not_in_local_db")); return; }
+                if (!work || !work.index) { status.text(t("work_not_in_local_db")); return; }
                 const tags = (work.tags || []).filter(id => Object.hasOwn(locale_data.genres, id));
-                if (!tags.length) { $("#rjid-work-name").text(t("no_copy_tags")); return; }
+                if (!tags.length) { status.text(t("no_copy_tags")); return; }
                 tags.forEach(id => search_genres.add.add(id));
                 reference_id = workno; reference_name = work.name; $("#rjid").val(workno);
-                renderSelections(); refreshLabels(); $("#rjid-work-name").text(work.name); changed();
-            }).fail(() => { if (token === copy_id) $("#rjid-work-name").text(t("catalog_error")); });
+                renderSelections(); refreshLabels(); status.text(work.name); changed();
+            }).fail(() => { if (token === copy_id) status.text(t("catalog_error")); });
     }
     function hideCopy(returnFocus = false) {
         copy_open = false; return_copy_focus = returnFocus; popover.hide();
@@ -265,7 +294,7 @@ $(document).ready(function () {
     $("#copy-tags-form").on("submit", event => { event.preventDefault(); copyTags($("#rjid").val()); });
     $("#rjid").on("input", () => { copy_id++; $("#rjid-work-name").empty(); });
     $("#reference-work").on("click", "#clear-reference", () => { reference_id = reference_name = ""; copy_id++; refreshLabels(); changed(); });
-    $("#catalog-card-container").on("click", ".catalog-find-similar", function () { copy_open = true; $("#copy-tags-btn").attr("aria-expanded", "true"); popover.show(); $("#rjid").val($(this).attr("data-rjid")); copyTags($(this).attr("data-rjid")); });
+    $("#catalog-card-container").on("click", ".catalog-find-similar", function () { hideCopy(); copyTags($(this).attr("data-rjid"), $("#catalog-status")); });
     $("#catalog-search-form").on("submit", event => { event.preventDefault(); runSearch(); });
     $("#search-btn").on("click", () => runSearch());
     $("#similar-random-btn").on("click", () => runSearch(1, true));
@@ -400,6 +429,7 @@ $(document).ready(function () {
         $("#misc-checkbox-3-label").text(localisation.misc_checkbox_3[lang]);
         $("#misc-checkbox-4-label").text(localisation.misc_checkbox_4[lang]);
         $("#misc-checkbox-5-label").text(localisation.misc_checkbox_5[lang]);
+        $("#popularity-weight-hint").text(localisation.popularity_weight_hint[lang]);
         $("#popularity-weight-title").text(localisation.popularity_weight_title[lang]);
         $("#popularity-weight-label-1").text(localisation.popularity_weight_label_1[lang]);
         $("#popularity-weight-label-2").text(localisation.popularity_weight_label_2[lang]);

@@ -32,7 +32,7 @@ def fetch_title(workno, source, language, original, wait=time.sleep):
     url = title_url(workno, source, language)
     for attempt in range(5):
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'DLFilter/2.1 title collector'})
+            req = urllib.request.Request(url, headers={'User-Agent': 'DLFilter/1.2.0 title collector'})
             with urllib.request.urlopen(req, timeout=30, context=context) as response:
                 return extract_title(json.load(response), original)
         except (OSError, ValueError) as exc:

@@ -18,31 +18,51 @@ test.afterAll(async()=>{if(server){server.kill();await new Promise(r=>server.onc
 test('first-time setup languages, themes, import and background settings',async({page})=>{
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.goto(url);
-    await expect(page).toHaveURL(/\/setup$/);
-    await expect(page.locator('#setup-destination')).toContainText('data');
+    const dialog=page.locator('#catalogue-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS('animation-name','catalogue-open');
+    expect(await dialog.evaluate(d=>getComputedStyle(d,'::backdrop').animationName)).toBe('catalogue-dim');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await expect(dialog).toHaveCSS('animation-name','none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.locator('#catalogue-close').click();
+    await expect(dialog).toBeHidden();
+    await page.locator('#catalogue-download-button').click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await page.locator('#catalogue-download-button').click();
+    await page.mouse.click(2,2);
+    await expect(dialog).toBeHidden();
+    await page.locator('#catalogue-download-button').click();
+    await expect(dialog.locator('#setup-destination')).toContainText('data');
     for(const width of [1280,390]){
         await page.setViewportSize({width,height:900});
-        for(const locale of ['en_US','ja_JP','zh_TW','zh_CN']){
-            await page.locator('#setup-language').selectOption(locale);
-            await expect(page.locator('html')).toHaveAttribute('lang',locale.replace('_','-'));
-            await page.locator('#setup-theme').click();
-            expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+        for(const heading of ['カタログ','作品目錄','作品目录','Catalogue']){
+            await page.locator('#catalogue-close').click();
+            await page.locator('#lang-toggle').click();
+            await page.locator('#dark-toggle').click();
+            await page.locator('#catalogue-download-button').click();
+            await expect(dialog.locator('#catalogue-heading')).toHaveText(heading);
+            await expect(dialog.locator('iframe, #setup-language, #setup-theme, footer')).toHaveCount(0);
+            expect(await dialog.evaluate(d=>getComputedStyle(d).backgroundColor===getComputedStyle(document.querySelector('#search-panel')).backgroundColor)).toBe(true);
         }
     }
-    await page.locator('#setup-language').selectOption('en_US');
-    await page.locator('[name=title-language][value=ENG]').check();
-    await page.locator('#setup-titles-start').click();
-    await expect(page.locator('#setup-title-status')).toContainText('Preferences saved');
+    for (const checkbox of await dialog.locator('[name=title-language]').all()) await checkbox.uncheck();
+    await expect(dialog.locator('#setup-titles-start')).toBeDisabled();
+    await dialog.locator('[name=title-language][value=ENG]').check();
+    await expect(dialog.locator('#setup-titles-start')).toBeEnabled();
+    await dialog.locator('#setup-titles-start').click();
+    await expect(dialog.locator('#setup-title-status')).toContainText('Preferences saved');
     await page.screenshot({path:'/tmp/dlfilter-setup-mobile.png',fullPage:true});
-    await page.locator('#setup-file').setInputFiles(archive);
-    await expect(page.locator('#setup-search')).toBeVisible({timeout:20000});
-    await expect(page.locator('#setup-title-status')).toContainText('up to date');
-    await page.locator('#setup-search').click();
+    await dialog.locator('#setup-file').setInputFiles(archive);
+    await expect(dialog.locator('#setup-install-status')).toHaveText('Catalogue ready',{timeout:20000});
+    await expect(dialog.locator('#setup-title-status')).toContainText('up to date');
+    await page.locator('#catalogue-close').click();
     await expect(page.locator('#copy-tags-btn')).toBeEnabled();
-    await expect(page.locator('#catalogue-settings-link')).toContainText('Catalogue settings');
+    await expect(page.locator('#catalogue-download-button')).toHaveAccessibleName('Catalogue settings');
     await page.locator('#catalog-query').fill('magic');await page.locator('#search-btn').click();
     await expect(page.locator('#catalog-card-container .catalog-card').first()).toBeVisible();
-    await page.locator('#catalogue-settings-link').click();
-    await expect(page.locator('[name=title-language][value=ENG]')).toBeChecked();
+    await page.locator('#catalogue-download-button').click();
+    await expect(dialog.locator('[name=title-language][value=ENG]')).toBeChecked();
     expect(errors).toEqual([]);
 });
