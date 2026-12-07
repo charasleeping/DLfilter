@@ -42,6 +42,9 @@ def smoke(archive):
                 except OSError:time.sleep(.05)
             else:raise RuntimeError('Packaged server did not start')
             assert not status['ready']
+            with opener.open(base+'/',timeout=10) as response:
+                html=response.read()
+                assert b'data-awaiting-catalogue' in html and b'catalogue-dialog' in html
             payload=folder/'fixture';payload.mkdir()
             db=sqlite3.connect(payload/'works.sqlite')
             db.execute('CREATE TABLE maniax ([index] TEXT PRIMARY KEY,name TEXT,description TEXT,maker TEXT,siteId TEXT,type TEXT,ageCategory INTEGER,tags TEXT,options TEXT,registDate TEXT,dlCount INTEGER,rate INTEGER,rateCount INTEGER,reviewCount INTEGER)')

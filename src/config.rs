@@ -23,7 +23,21 @@ impl Config {
                         .map(Path::to_path_buf)
                 })
             })
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+            .or_else(|| env::current_dir().ok().filter(|p| p.join("templates/index.html").is_file()))
+            .context("Cannot find DLFilter's interface. Launch from the extracted DLFilter folder or set DLFILTER_ROOT.")?;
+        for asset in [
+            "templates/index.html",
+            "static/script.js",
+            "static/localisation.js",
+            "static/template.js",
+            "static/style.css",
+            "static/setup.js",
+            "static/setup.css",
+        ] {
+            let file = root.join(asset);
+            std::fs::File::open(&file)
+                .with_context(|| format!("Cannot open interface file {}", file.display()))?;
+        }
         let data = env::var_os("DLFILTER_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("database"));

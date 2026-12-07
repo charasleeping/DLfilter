@@ -81,6 +81,8 @@ def run(args):
     report = dict(platform=platform.platform(), runs={}, processes={})
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         root = Path(tmp)
+        for name in ("templates", "static"):
+            (root / name).symlink_to(Path.cwd() / name, target_is_directory=True)
         scripts = root / "scripts"
         scripts.mkdir()
         (scripts / "title_helper.py").write_text(

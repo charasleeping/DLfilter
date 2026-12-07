@@ -173,8 +173,17 @@ async fn forward(State(s): State<Arc<Setup>>, req: Request) -> Response {
         return api::router_shared(app).oneshot(req).await.unwrap();
     }
     if req.uri().path() == "/" {
-        return api::search_page(&s.cfg.root, false)
-            .unwrap_or_else(|_| api::error(500, "interface", "Could not load search interface."));
+        return api::search_page(&s.cfg.root, false).unwrap_or_else(|error| {
+            eprintln!(
+                "Could not load search interface from {}: {error:#}",
+                s.cfg.root.display()
+            );
+            api::error(
+                500,
+                "interface",
+                "Could not load search interface. Check the launcher for details.",
+            )
+        });
     }
     api::error(503, "setup_required", "Complete catalogue setup first.")
 }
