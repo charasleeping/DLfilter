@@ -22,10 +22,15 @@
 <script src="{{ asset_url('localisation.js') }}"></script>
 <script src="{{ asset_url('template.js') }}"></script>
 <script src="{{ asset_url('script.js') }}"></script>
-<script defer="" type="module">
-        import { polyfillCountryFlagEmojis } from "https://cdn.skypack.dev/country-flag-emoji-polyfill";
-        polyfillCountryFlagEmojis();
-    </script>
+<script>
+    window.addEventListener("load", () => {
+        import("https://cdn.skypack.dev/country-flag-emoji-polyfill")
+            .then(({ polyfillCountryFlagEmojis }) => polyfillCountryFlagEmojis())
+            .catch(() => {
+                // Keep the platform's native flag rendering if the polyfill is unavailable.
+            });
+    }, { once: true });
+</script>
 <link href="{{ asset_url('style.css') }}" rel="stylesheet"/>
 <style type="text/css">
         @import url('https://fonts.googleapis.com/css?family=Noto+Sans+JP');
