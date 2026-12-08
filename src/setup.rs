@@ -1,4 +1,4 @@
-use crate::{api, assets, config::Config, engine::Engine, titles};
+use crate::{api, assets, catalogue_update, config::Config, reviewer, titles};
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
     Json, Router,
@@ -17,7 +17,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tower::ServiceExt;
@@ -42,6 +42,9 @@ pub struct Setup {
     app: RwLock<Option<Arc<api::App>>>,
     install: Mutex<Job>,
     title_job: Mutex<Job>,
+    review_job: reviewer::Collector,
+    catalogue_job: catalogue_update::Updater,
+    catalogue_revision: AtomicU64,
     collection_control: Mutex<()>,
     cancel: AtomicBool,
     title_stop: AtomicBool,
@@ -76,6 +79,9 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
         app: RwLock::new(None),
         install: Mutex::new(Job::default()),
         title_job: Mutex::new(Job::default()),
+        review_job: reviewer::Collector::default(),
+        catalogue_job: catalogue_update::Updater::default(),
+        catalogue_revision: AtomicU64::new(0),
         collection_control: Mutex::new(()),
         cancel: AtomicBool::new(false),
         title_stop: AtomicBool::new(false),
@@ -85,7 +91,7 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
     if let Err(e) = recovery {
         state.update_install("error", "recover", &e.to_string());
     }
-    if recovered && state.cfg.database().exists() {
+    if recovered && catalogue_update::active(&state.cfg).is_ok_and(|cfg| cfg.database().exists()) {
         state.update_install("running", "prepare", "");
         let s = state.clone();
         std::thread::spawn(move || load_engine(&s));
@@ -106,6 +112,24 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
             post(import).layer(DefaultBodyLimit::max(MAX_BYTES as usize)),
         )
         .route("/api/setup/cancel", post(cancel))
+        .route(
+            "/api/setup/catalogue-update/check",
+            post(check_catalogue_update),
+        )
+        .route(
+            "/api/setup/catalogue-update/start",
+            post(start_catalogue_update),
+        )
+        .route(
+            "/api/setup/catalogue-update/pause",
+            post(pause_catalogue_update),
+        )
+        .route(
+            "/api/setup/catalogue-update/discard",
+            post(discard_catalogue_update),
+        )
+        .route("/api/setup/reviewer-tags/start", post(start_reviewer_tags))
+        .route("/api/setup/reviewer-tags/pause", post(pause_reviewer_tags))
         .route("/api/setup/titles", post(preferences))
         .route("/api/setup/titles/pause", post(pause_titles))
         .route("/api/setup/titles/terminate", post(terminate_titles))
@@ -117,6 +141,8 @@ pub fn router(cfg: Config) -> (Router, Arc<Setup>) {
 }
 pub fn shutdown(state: &Setup) {
     state.cancel.store(true, Ordering::SeqCst);
+    state.review_job.stop.store(true, Ordering::SeqCst);
+    state.catalogue_job.stop.store(true, Ordering::SeqCst);
     stop_titles(state);
 }
 async fn protect(State(s): State<Arc<Setup>>, req: Request, next: Next) -> Response {
@@ -165,7 +191,7 @@ async fn protect(State(s): State<Arc<Setup>>, req: Request, next: Next) -> Respo
 }
 async fn status(State(s): State<Arc<Setup>>) -> Json<serde_json::Value> {
     Json(
-        json!({"ready":s.app().is_some(),"token":s.token,"installation":lock(&s.install).clone(),"titles":lock(&s.title_job).clone(),"preferences":lock(&s.preferences).clone(),"destination":s.cfg.data,"source":std::env::var("DLFILTER_DB_MANIFEST_URL").unwrap_or(MANIFEST.into())}),
+        json!({"ready":s.app().is_some(),"token":s.token,"installation":lock(&s.install).clone(),"reviewer_tags":lock(&s.review_job.progress).clone(),"catalogue_update":lock(&s.catalogue_job.progress).clone(),"catalogue_revision":s.catalogue_revision.load(Ordering::SeqCst),"titles":lock(&s.title_job).clone(),"preferences":lock(&s.preferences).clone(),"destination":s.cfg.data,"source":std::env::var("DLFILTER_DB_MANIFEST_URL").unwrap_or(MANIFEST.into())}),
     )
 }
 async fn forward(State(s): State<Arc<Setup>>, req: Request) -> Response {
@@ -204,7 +230,7 @@ fn begin(s: &Setup) -> Result<()> {
     Ok(())
 }
 fn load_engine(s: &Arc<Setup>) {
-    match Engine::load(s.cfg.clone(), false) {
+    match catalogue_update::load(&s.cfg, false) {
         Ok(engine) => {
             let _control = lock(&s.collection_control);
             let checkpoint = s.cfg.cache.join("titles.sqlite");
@@ -219,6 +245,12 @@ fn load_engine(s: &Arc<Setup>) {
                         return;
                     }
                 }
+            }
+            if let Err(error) = s.review_job.restore(&s.cfg.cache, &engine) {
+                lock(&s.review_job.progress).message = format!("{error:#}");
+            }
+            if let Err(error) = s.catalogue_job.restore(&s.cfg) {
+                lock(&s.catalogue_job.progress).message = format!("{error:#}");
             }
             *s.app.write().unwrap() = Some(api::new_app(engine));
             s.update_install("complete", "ready", "");
@@ -398,7 +430,7 @@ fn install(s: &Arc<Setup>, archive: &Path) -> Result<()> {
             "Archive symlinks are not allowed"
         );
         let name = safe.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if !names.contains(&name) || entry.is_dir() {
+        if (!names.contains(&name) && name != catalogue_update::SEED) || entry.is_dir() {
             continue;
         }
         ensure!(found.insert(name.to_owned()), "Duplicate catalogue file");
@@ -479,11 +511,149 @@ async fn cancel(State(s): State<Arc<Setup>>) -> Json<serde_json::Value> {
     s.cancel.store(true, Ordering::SeqCst);
     Json(json!({"state":"cancelling"}))
 }
+async fn check_catalogue_update(
+    State(s): State<Arc<Setup>>,
+    Json(options): Json<catalogue_update::Options>,
+) -> Response {
+    let Some(app) = s.app() else {
+        return api::error(409, "unavailable", "Catalogue is not ready.");
+    };
+    match tokio::task::spawn_blocking(move || catalogue_update::plan(&app.engine.cfg, &options))
+        .await
+    {
+        Ok(Ok(ranges)) => Json(json!({"ranges":ranges})).into_response(),
+        Ok(Err(error)) => api::error(422, "update_plan", &error.to_string()),
+        Err(error) => api::error(500, "update_plan", &error.to_string()),
+    }
+}
+
+async fn start_catalogue_update(
+    State(s): State<Arc<Setup>>,
+    Json(options): Json<catalogue_update::Options>,
+) -> Response {
+    let _control = lock(&s.collection_control);
+    let Some(app) = s.app() else {
+        return api::error(409, "unavailable", "Catalogue is not ready.");
+    };
+    if lock(&s.title_job).state == "running" || lock(&s.review_job.progress).state == "running" {
+        return api::error(409, "collection_busy", "Pause the active collection first.");
+    }
+    let mut job = lock(&s.catalogue_job.progress);
+    if job.state == "running" {
+        return api::error(409, "update_busy", "A catalogue update is already running.");
+    }
+    job.state = "running".into();
+    job.message.clear();
+    drop(job);
+    s.catalogue_job.stop.store(false, Ordering::SeqCst);
+    let state = s.clone();
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let result = runtime.block_on(catalogue_update::run(
+            &state.cfg,
+            &app.engine.cfg,
+            &options,
+            &state.catalogue_job,
+        ));
+        match result {
+            Ok(Some(engine)) => {
+                let _control = lock(&state.collection_control);
+                if let Err(error) = state.review_job.restore(&state.cfg.cache, &engine) {
+                    lock(&state.review_job.progress).message = format!("{error:#}");
+                }
+                *state.app.write().unwrap() = Some(api::new_app(engine));
+                state.catalogue_revision.fetch_add(1, Ordering::SeqCst);
+                lock(&state.catalogue_job.progress).state = "complete".into();
+            }
+            Ok(None) if state.catalogue_job.stop.load(Ordering::SeqCst) => {
+                lock(&state.catalogue_job.progress).state = "paused".into();
+            }
+            Ok(None) => (),
+            Err(error) => {
+                let mut job = lock(&state.catalogue_job.progress);
+                job.state = "error".into();
+                job.message = format!("{error:#}");
+            }
+        }
+    });
+    Json(json!({"state":"running"})).into_response()
+}
+
+async fn pause_catalogue_update(State(s): State<Arc<Setup>>) -> Json<serde_json::Value> {
+    s.catalogue_job.stop.store(true, Ordering::SeqCst);
+    Json(json!({"state":"pausing"}))
+}
+
+async fn discard_catalogue_update(State(s): State<Arc<Setup>>) -> Response {
+    let _control = lock(&s.collection_control);
+    let mut job = lock(&s.catalogue_job.progress);
+    if job.state == "running" {
+        return api::error(
+            409,
+            "update_busy",
+            "Pause the catalogue update before discarding it.",
+        );
+    }
+    match catalogue_update::discard(&s.cfg) {
+        Ok(()) => {
+            *job = catalogue_update::Progress::default();
+            Json(json!({"state":"discarded"})).into_response()
+        }
+        Err(error) => api::error(500, "discard_failed", &error.to_string()),
+    }
+}
+
+async fn start_reviewer_tags(State(s): State<Arc<Setup>>) -> Response {
+    let _control = lock(&s.collection_control);
+    let Some(app) = s.app() else {
+        return api::error(409, "unavailable", "Catalogue is not ready.");
+    };
+    if lock(&s.title_job).state == "running"
+        || lock(&s.review_job.progress).state == "running"
+        || lock(&s.catalogue_job.progress).state == "running"
+    {
+        return api::error(409, "collection_busy", "Pause the active collection first.");
+    }
+    s.review_job.start();
+    let state = s.clone();
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let result = runtime.block_on(reviewer::collect(app, &state.review_job));
+        let mut progress = lock(&state.review_job.progress);
+        progress.pausing = false;
+        match result {
+            Ok(status) => progress.state = status.into(),
+            Err(error) => {
+                progress.state = "error".into();
+                progress.message = format!("{error:#}");
+            }
+        }
+    });
+    Json(json!({"state":"running"})).into_response()
+}
+
+async fn pause_reviewer_tags(State(s): State<Arc<Setup>>) -> Response {
+    let _control = lock(&s.collection_control);
+    let mut progress = lock(&s.review_job.progress);
+    if progress.state == "running" {
+        s.review_job.stop.store(true, Ordering::SeqCst);
+        progress.pausing = true;
+    }
+    Json(json!({"state":if progress.pausing { "pausing" } else { &progress.state }}))
+        .into_response()
+}
+
 async fn preferences(
     State(s): State<Arc<Setup>>,
     Json(mut p): Json<titles::Preferences>,
 ) -> Response {
     let _control = lock(&s.collection_control);
+    if p.enabled
+        && (lock(&s.review_job.progress).state == "running"
+            || lock(&s.catalogue_job.progress).state == "running")
+    {
+        return api::error(409, "collection_busy", "Pause the active collection first.");
+    }
     p.languages.sort();
     p.languages.dedup();
     if p.languages
@@ -618,7 +788,13 @@ fn collect_titles(s: &Arc<Setup>) -> Result<()> {
     if prefs.languages.is_empty() {
         return Ok(());
     }
-    let source = crate::engine::readonly(&s.cfg.database())?;
+    let source = crate::engine::readonly(
+        &s.app()
+            .context("Catalogue is unavailable")?
+            .engine
+            .cfg
+            .database(),
+    )?;
     let cols: Vec<String> = source
         .prepare("PRAGMA table_info(maniax)")?
         .query_map([], |r| r.get(1))?

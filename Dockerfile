@@ -28,15 +28,15 @@ RUN python -m PyInstaller --onefile --name dlfilter-titles --paths . scripts/tit
 
 FROM debian:trixie-slim AS serve
 RUN useradd --create-home --uid 10001 dlfilter \
-    && mkdir /presets /cache && chown dlfilter:dlfilter /presets /cache
+    && mkdir /presets /cache /catalogue && chown dlfilter:dlfilter /presets /cache /catalogue
 WORKDIR /app
 COPY --from=native-build /build/target/release/dlfilter /usr/local/bin/dlfilter
 COPY --from=helper-build /build/dist/dlfilter-titles /app/bin/dlfilter-titles
 COPY static ./static
 COPY templates ./templates
 ENV DLFILTER_ROOT=/app DLFILTER_DATA_DIR=/data DLFILTER_PRESETS_DIR=/presets \
-    DLFILTER_CACHE_DIR=/cache DLFILTER_HOST=0.0.0.0 DLFILTER_PORT=8000
+    DLFILTER_CACHE_DIR=/cache DLFILTER_CATALOGUE_STORE_DIR=/catalogue DLFILTER_HOST=0.0.0.0 DLFILTER_PORT=8000
 USER dlfilter
 EXPOSE 8000
-VOLUME ["/data", "/presets", "/cache"]
+VOLUME ["/data", "/presets", "/cache", "/catalogue"]
 CMD ["dlfilter", "serve"]

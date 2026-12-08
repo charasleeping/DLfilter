@@ -6,7 +6,7 @@ const work_format_class = { Game: "primary", Manga: "success", "CG + Illustratio
 const rjid_regex = /^(?:RJ|BJ|VJ)(?:[0-9]{8}|[0-9]{6})$/;
 const normalizeProductId = value => String(value || "").normalize("NFKC").trim().toUpperCase();
 const page_size = 48;
-const version = "1.2.1";
+const version = "1.3";
 const popularity_weight_func = [1, 4, 2];
 const startDate = new Date(2000, 0, 1);
 const currentDate = new Date();
@@ -88,7 +88,10 @@ $(document).ready(function () {
     }
     function refreshLabels() {
         setLocaleText(lang);
-        $("#random-hint").text(t("random_hint"));
+        const review = reviewerLabels[lang] || reviewerLabels.en_US;
+        $('label[for="reviewer-similarity"]').text(review.similarity);
+        $('label[for="reviewer-filters"]').text(review.filters);
+        $("#reviewer-filter-hint").text(review.threshold);
         $("[data-clear-section]").each(function () {
             const label = t("clear_" + this.dataset.clearSection);
             $(this).attr({ title: label, "aria-label": label });
@@ -123,6 +126,7 @@ $(document).ready(function () {
     function currentPreset() {
         const slider = (name, id) => ({ enabled: $(`#${name}`).prop("checked"), value: Number($(`#${id}`).val()) });
         return { q: $("#catalog-query").val(), field: $("#catalog-field").val(), rj_id: reference_id,
+            reviewer_similarity: $("#reviewer-similarity").prop("checked"), reviewer_filters: $("#reviewer-filters").prop("checked"),
             genres: [...search_genres.add], included_genres: [...search_genres.included], excluded_genres: [...search_genres.excluded], categories: [...search_categories],
             popularity_weight: slider("popularity-weight-enabled", "popularity-weight-range"), release_date: slider("date-range-enabled", "date-range"),
             download_count: slider("dlcount-range-enabled", "dlcount-range"), ages: [1, 2, 3].map(i => $(`#age-checkbox-${i}`).prop("checked")),
@@ -176,10 +180,12 @@ $(document).ready(function () {
     function applyPreset(raw) {
         const p = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...default_preset, ...raw } : default_preset;
         restoring = true;
+        $("#reviewer-similarity").prop("checked", p.reviewer_similarity !== false);
+        $("#reviewer-filters").prop("checked", p.reviewer_filters === true);
         copy_id++;
         for (const [type, key] of [["add", "genres"], ["included", "included_genres"], ["excluded", "excluded_genres"]]) {
             search_genres[type].clear();
-            if (Array.isArray(p[key])) p[key].map(String).filter(id => Object.hasOwn(locale_data.genres, id)).forEach(id => search_genres[type].add(id));
+            if (Array.isArray(p[key])) p[key].map(String).filter(id => Object.hasOwn(locale_data.genres, id) && (type !== "add" || locale_data.genres[id].scorable !== false)).forEach(id => search_genres[type].add(id));
         }
         search_genres.excluded.forEach(id => search_genres.included.delete(id));
         search_categories.clear();
@@ -216,6 +222,8 @@ $(document).ready(function () {
             const date = monthFunc(months_from_start, p.release_date.value);
             params.since = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
         }
+        params.reviewer_similarity = p.reviewer_similarity;
+        params.reviewer_filters = p.reviewer_filters;
         params.weight_func = p.popularity_weight.enabled ? popularity_weight_func[p.popularity_weight.value] : 4;
         params.dlcount = p.download_count.enabled ? p.download_count.value : 50;
         return params;
@@ -262,7 +270,7 @@ $(document).ready(function () {
                 if (data.state !== "success") { status.text(t("catalog_error")); return; }
                 const work = data.works[workno];
                 if (!work || !work.index) { status.text(t("work_not_in_local_db")); return; }
-                const tags = (work.tags || []).filter(id => Object.hasOwn(locale_data.genres, id));
+                const tags = (work.tags || []).filter(id => locale_data.genres[id] && locale_data.genres[id].scorable !== false);
                 if (!tags.length) { status.text(t("no_copy_tags")); return; }
                 tags.forEach(id => search_genres.add.add(id));
                 reference_id = workno; reference_name = work.name; $("#rjid").val(workno);
@@ -307,7 +315,10 @@ $(document).ready(function () {
     $("#genre-modal").on("show.bs.modal", function (event) {
         const type = $(event.relatedTarget).attr("data-genre-action") || "add";
         $(this).attr("data-action", type);
-        $("#genre-container input").each(function () { this.checked = search_genres[type].has(this.value); });
+        $("#genre-container input").each(function () {
+            this.disabled = type === "add" && locale_data.genres[this.value].scorable === false;
+            this.checked = search_genres[type].has(this.value);
+        });
         $("#genre-modal-title").text(t(type === "add" ? "search_genres_modal_title" : `${type}_genres_modal_title`));
         $("#modal-desc").text(t("selected_genres_hint"));
         $("#selected-genre-container").empty();
@@ -361,6 +372,7 @@ $(document).ready(function () {
             locale_data = data.locale; setGenreLocale(locale_data); setWorkFormatLocale(locale_data); renderSelections(); renderView();
         });
     }
+    window.addEventListener("dlfilter:catalogue-updated", () => { showInfo(); changeLanguage(lang); });
     $("#lang-toggle").on("click", () => changeLanguage(language_cycle[(language_cycle.indexOf(lang) + 1) % language_cycle.length]));
     $("#preset-save-modal").on("show.bs.modal", () => {
         $("#preset-name").val(last_preset_name).removeClass("is-invalid");
@@ -498,7 +510,7 @@ $(document).ready(function () {
 });
 function setGenreLocale(locale_data) {
     const genres = locale_data.genres;
-    const genre_locale_dict = {};
+    const genre_locale_dict = Object.create(null);
 
     // Sort the locale data by category
     Object.keys(genres).sort().forEach(genre_id => {
@@ -516,7 +528,7 @@ function setGenreLocale(locale_data) {
             "class": "category-container row p-2 mb-3 me-1 border rounded-3",
             "id": `scroll_${category}`
         }).append(
-            $("<p>").html(`<b>${category}</b>`)
+            $("<p>").append($("<b>").text(category))
         );
 
         for (const genre_id in genre_locale_dict[category]) {
@@ -532,9 +544,9 @@ function setGenreLocale(locale_data) {
                     $("<label>", {
                         "class": "form-check-label",
                         "for": `genre-${genre_id}`
-                    }).html(
-                        `${genre["name"]} <span class="badge rounded-pill bg-light-subtle border border-light-subtle text-light-emphasis">${genre["count"]}</span>`
-                    )
+                    }).append(document.createTextNode(genre.name + " "), $("<span>", {
+                        "class": "badge rounded-pill bg-light-subtle border border-light-subtle text-light-emphasis"
+                    }).text(genre.count))
                 )
             );
         }
@@ -543,7 +555,7 @@ function setGenreLocale(locale_data) {
             $("<a>", {
                 "class": "nav-link fw-bold",
                 "href": `#scroll_${category}`
-            }).html(category)
+            }).text(category)
         );
         $("#genre-container").append(category_html);
     }
@@ -551,7 +563,7 @@ function setGenreLocale(locale_data) {
 
 function setWorkFormatLocale(locale_data) {
     const work_formats = locale_data.work_formats;
-    const work_format_locale_dict = {};
+    const work_format_locale_dict = Object.create(null);
 
     // Sort the locale data by category
     Object.keys(work_formats).sort().forEach(work_format_id => {
@@ -579,7 +591,7 @@ function setWorkFormatLocale(locale_data) {
                 $("<label>", {
                     "class": "form-check-label",
                     "for": `workformat-category-${category}`
-                }).html(`<b>${category}</b>`)
+                }).append($("<b>").text(category))
             )
         );
 
@@ -596,7 +608,7 @@ function setWorkFormatLocale(locale_data) {
                     $("<label>", {
                         "class": "form-check-label",
                         "for": `workformat-${work_format_id}`
-                    }).html(work_format_name)
+                    }).text(work_format_name)
                 )
             );
         }
@@ -605,7 +617,7 @@ function setWorkFormatLocale(locale_data) {
             $("<a>", {
                 "class": "nav-link fw-bold",
                 "href": `#scroll_${category}`
-            }).html(category)
+            }).text(category)
         );
         $("#categories-container").append(category_html);
     }

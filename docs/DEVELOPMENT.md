@@ -241,3 +241,109 @@ GitHub validation after the initial push: Linux and Apple Silicon packaged-app c
 ## v2.0 release preparation
 
 Publication was explicitly requested on 2026-11-15. That release used package version 2.0.0 and displayed 2.0 in the UI. The serving manifest was published alongside its native app ZIPs and remains the default catalogue source for 1.2. The legacy maintenance installer points to the existing `Databases/database.zip` asset. Native and serving ZIP checksums accompany their assets. The serving bundle retains the existing RJ-only coverage and does not imply a BJ/VJ backfill. The previously green cross-platform run is https://github.com/charasleeping/DLfilter/actions/runs/43716030293. No production catalogue regeneration is required for publication.
+
+## v1.3 reviewer tags
+
+Reviewer-tag collection is an explicit action in Catalogue settings. Each batch
+continues through the eligible works in a saved queue with internal boundaries
+every 500 works or 1,000 requests. Runs prioritize a saved page checkpoint and
+up to 50 previously failed works before checking newer unchecked works. The collector uses the verified `home`, `maniax`,
+`girls`, `books`, `pro`, and `soft` routes. Coverage depends on which works and
+storefronts are present in the installed catalogue. Search stays available
+during collection. Title collection and reviewer-tag collection run separately.
+
+The `review-tags.sqlite` sidecar lives in the catalogue's application cache.
+Each completed work publishes its per-genre vote totals to the in-memory index.
+A paused or interrupted batch retains its request budget and page checkpoint.
+Unfinished works temporarily keep deduplication keys and tag IDs. Completing
+a work removes those keys. Review text, reviewer identities, and full upstream
+responses are never stored. A failed check preserves the last complete snapshot.
+DLFilter reschedules a completed work when the catalogue's review count changes.
+
+Search and Random use local reviewer votes when **Use reviewer tags for
+similarity** is enabled. The existing weighted genre cosine uses `ln(1 + votes)`
+as the weight of each reviewer genre. The reviewer share is
+`0.30 × highest mapped vote count ÷ (highest mapped vote count + 10)`. A work
+with only reviewer tags gets the reviewer score multiplied by that share.
+Download weighting applies once to the combined score. Random scores its
+sample after drawing from eligible works. **Use reviewer tags in genre filters**
+is independently opt-in and accepts a reviewer genre at 10 votes or more.
+Cards show vote counts in the expanded details. Copy tags continues to use
+catalogue genres.
+
+Search and Random omit original works marked unavailable in the catalogue's
+optional `inservice` field. Existing entries with unknown status remain
+searchable. Generated translations need independent availability data, since
+legacy exports can inherit the field from the original. The filter uses the
+local snapshot and does not check storefront links live.
+
+Existing serving ZIPs and catalogues continue to work. The reviewer cache is
+built locally and is outside the serving ZIP format. Catalogue settings show
+counts for works with votes, checked without usable votes, and failed checks.
+
+
+### Local verification
+
+On an Apple M5 with a read-only catalogue of 459,699 works, a release-build
+comparison used 5,000 synthetic reviewer profiles with five tags each.
+Each mode ran 30 uncached similarity requests for genres 001, 002, and 003
+with the All Ages filter, each followed by a cached repeat.
+
+| Build and option | Uncached median / p95 | Cached median / p95 |
+| --- | ---: | ---: |
+| v1.2.1 | 2.85 / 4.17 ms | 0.58 / 0.78 ms |
+| v1.3, reviewer similarity off | 2.27 / 3.61 ms | 0.54 / 0.78 ms |
+| v1.3, reviewer similarity on | 2.75 / 2.86 ms | 0.53 / 0.57 ms |
+
+The v1.3 run used 0.61 MiB of additional cache storage. Peak process memory
+was 408 MiB for v1.2.1 and 431 MiB for v1.3, whose process ran both v1.3
+modes and retained both sets of ranked results. This single comparison
+measures request overhead at partial synthetic coverage.
+
+A disposable four-work live collection completed after 12 requests,
+including a pause and restart midway through its first work. Six storefront
+routes passed individual response checks. The local suite passed 205 Python,
+9 Rust, and 15 Chromium tests. The optional local-model test and macOS arm64
+native package smoke test passed separately.
+
+
+## Native catalogue updates
+
+A serving ZIP may include `catalogue-coverage.json` with per-source dates. The
+native updater uses the daily release APIs and stages each update in a
+separate SQLite generation. Source-day progress and imported rows commit
+together. The updater validates the staged catalogue and prepares its own
+indexes before replacing the active generation pointer. The previous
+generation is retained for recovery. User caches remain in their existing
+location and are reindexed by product ID. Existing local snapshots still
+support the maintenance tooling.
+
+## v1.3 release review
+
+Catalogue update checkpoints use a build-independent input identity. Paused
+staging data can be discarded explicitly, and selector recovery loads a
+validated previous generation or the starter. Catalogue feed and metadata
+requests share a bounded response reader and a persisted cooldown. The
+Docker serving image uses a separate writable catalogue volume.
+
+Daily progress now loads totals once per run and updates them from committed
+deltas. A five-round alternating in-memory SQLite comparison measured
+10.58 → 0.41 ms for 1,000 source-days and 966.21 → 4.19 ms for 10,000, including
+inserts in both variants. These figures isolate progress bookkeeping. The
+live update still waits for DLsite requests. New genre and format discovery
+reads changed rows when the staged update has a complete changed-ID ledger.
+Stages saved before the ledger field existed use the full metadata scan.
+An existing product-ID index is reused.
+
+The reviewer queue is scheduled in SQLite and read in bounded windows.
+Reviewer hard-filter rankings invalidate when a genre crosses the vote
+threshold, and a regression test verifies cache reuse below that threshold.
+Empty-keyword browsing also reuses its order after title publication.
+The existing similarity sort remains in place. Prefolding supplemental
+titles was left unchanged pending end-to-end performance evidence.
+
+The release workflow verifies all four native packages before creating a
+draft. The release starter is packaged separately from the completed active
+catalogue. Coverage comes from the activated SQLite horizon and the
+installed seed metadata. Paused stages and personal collection caches
+stay out of the starter package.

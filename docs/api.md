@@ -33,3 +33,29 @@ Mutation requests require `X-DLFilter-Token` from status and a same-origin brows
 | `POST /api/setup/titles/pause` | No body; pauses collection and disables automatic resume |
 
 Preferences may be saved before a catalogue is ready. Enabling collection explicitly authorizes DLsite access; collection starts after installation and resumes on future launches until paused. Installation is refused while a catalogue is active or another installation is running. Search APIs return 503 before setup completes; the root opens setup instead.
+
+## Reviewer-tag votes
+
+`GET /api/search` and `GET /api/random` accept `reviewer_similarity` (default
+`true`) and `reviewer_filters` (default `false`). The latter admits local reviewer
+tags with at least 10 votes to Required and Excluded genre filters. Work cards
+can include `reviewerTags: [{ "id": "001", "votes": 12 }]` alongside the
+catalogue's own tags. Older presets use the API defaults for both options.
+
+`POST /api/setup/reviewer-tags/start` starts a continuous run or resumes its checkpoint.
+`POST /api/setup/reviewer-tags/pause` requests a pause. Both require the setup
+token. Starting also requires an installed catalogue. `GET /api/setup/status` includes batch state,
+progress, request count, and coverage in `reviewer_tags`.
+
+`GET /api/setup/status` reports `reviewer_tags.eligible` and
+`reviewer_tags.checked` for the active catalogue, alongside tag and failure
+counts. It also reports the update phase, source-day progress, and added or
+refreshed works under `catalogue_update`.
+
+Use setup-token-authenticated `POST /api/setup/catalogue-update/check` to
+preview ranges, `/start` to begin or resume, and `/pause` to pause. Check and
+start accept an empty JSON object for normal catch-up or an explicit
+`start`, `end`, and `sources` for backfill.
+
+Use `POST /api/setup/catalogue-update/discard` to clear a paused or failed
+staging job while keeping the active catalogue and user caches.

@@ -82,7 +82,13 @@ pub fn search_page(root: &std::path::Path, ready: bool) -> anyhow::Result<Respon
     if !ready {
         html = html.replacen("<html ", "<html data-awaiting-catalogue ", 1);
     }
-    for name in ["script.js", "localisation.js", "template.js", "style.css"] {
+    for name in [
+        "script.js",
+        "localisation.js",
+        "template.js",
+        "style.css",
+        "setup.js",
+    ] {
         let version = fs::metadata(root.join("static").join(name))?
             .modified()?
             .duration_since(UNIX_EPOCH)?
@@ -115,7 +121,11 @@ async fn locale(State(state): State<Arc<App>>, Path(locale): Path<String>) -> Re
     let mut genres = serde_json::Map::new();
     if let Some(table) = state.engine.genre_json.as_object() {
         for (id, g) in table {
-            genres.insert(id.clone(),json!({"name":label(&g["name"],id),"category":label(&g["category"],"Other"),"count":g.get("count").unwrap_or(&json!(0))}));
+            let mut entry = json!({"name":label(&g["name"],id),"category":label(&g["category"],"Other"),"count":g.get("count").unwrap_or(&json!(0))});
+            if state.engine.data.genre_ids.binary_search(id).is_err() {
+                entry["scorable"] = json!(false);
+            }
+            genres.insert(id.clone(), entry);
         }
     }
     let mut formats = serde_json::Map::new();
@@ -266,7 +276,7 @@ async fn similarity(
     {
         return error(422, "invalid_genres", "Select scoring genres.");
     }
-    let mut defaults = json!({"genres":null,"weight_func":1,"excluded_low_rate":true,"excluded_options":"AIG+AIP+GRO+MEN"});
+    let mut defaults = json!({"genres":null,"weight_func":1,"reviewer_similarity":false,"excluded_low_rate":true,"excluded_options":"AIG+AIP+GRO+MEN"});
     if let Some(map) = body.as_object() {
         for (k, v) in map {
             defaults[k] = v.clone();

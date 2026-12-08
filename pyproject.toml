@@ -1,6 +1,6 @@
 [project]
 name = "dlfilter"
-version = "1.2.1"
+version = "1.3.0"
 description = "Tag-semantic search engine for DLsite works."
 readme = "README.md"
 license = "MIT"

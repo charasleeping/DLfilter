@@ -3,9 +3,9 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
+  package:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
@@ -34,9 +34,40 @@ jobs:
         if: runner.os != 'Windows'
       - name: Verify extracted release without system tools
         run: python scripts/smoke_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+  release-draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: dist
+      - name: Verify all native package checksums
+        working-directory: dist
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          for platform in linux-x86_64 windows-x86_64 darwin-arm64 darwin-x86_64; do
+            asset="DLfilter-${TAG}-${platform}.zip"
+            test -f "$asset"
+            sha256sum --check "$asset.sha256"
+          done
       - uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             dist/*.zip
             dist/*.sha256
+          fail_on_unmatched_files: true
           generate_release_notes: true

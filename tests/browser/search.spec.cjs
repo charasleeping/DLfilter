@@ -16,6 +16,11 @@ test('one Search, defaults, additive popup copying and all genres', async ({ pag
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await open(page);
     await expect(page.locator('#search-tabs')).toHaveCount(0);
+    expect(await page.locator('#scoring-hint').textContent()).toBe(
+        'Sorts your random picks by similarity.\nPopularity weights apply when genres are selected.'
+    );
+    await expect(page.locator('#scoring-hint')).toHaveCSS('white-space', 'pre-line');
+    await expect(page.locator('#random-hint')).toHaveCount(0);
     await expect(page.locator('#age-checkbox-1')).toBeChecked();
     await expect(page.locator('#age-checkbox-3')).not.toBeChecked();
     await expect(page.locator('#popularity-weight-enabled')).toBeDisabled();
@@ -360,3 +365,40 @@ for (const width of [390, 1440]) {
         await expect(page.locator('#dlcount-range')).toHaveValue('70');
     });
 }
+
+test('reviewer controls persist and review votes stay separate from catalogue tags', async ({ page }) => {
+    await open(page);
+    await page.locator('#advanced-panel-toggle').click();
+    const similarity = page.locator('#reviewer-similarity');
+    const filters = page.locator('#reviewer-filters');
+    await expect(similarity).toBeChecked();
+    await expect(filters).not.toBeChecked();
+    await similarity.uncheck();
+    await filters.check();
+    await page.reload();
+    await expect(page.locator('#copy-tags-btn')).toBeEnabled();
+    await expect(similarity).not.toBeChecked();
+    await expect(filters).toBeChecked();
+    await page.locator('#catalog-query').fill('Test Book');
+    const response = page.waitForResponse(r => r.url().includes('/api/search?'));
+    await page.locator('#search-btn').click();
+    const result = await response;
+    expect(new URL(result.url()).searchParams.get('reviewer_similarity')).toBe('false');
+    expect(new URL(result.url()).searchParams.get('reviewer_filters')).toBe('true');
+    const card = page.locator('.catalog-card');
+    await expect(card).toHaveCount(1);
+    await card.locator('.card-details-toggle').click();
+    await expect(card.locator('.reviewer-tags')).toContainText('Review votes: 10');
+    for (const [language, label] of [
+        ['ja-JP', '類似度にレビュアータグを使用'],
+        ['zh-TW', '將評論者標籤計入相似度'],
+        ['zh-CN', '将评论者标签计入相似度'],
+    ]) {
+        await page.locator('#lang-toggle').click();
+        await expect(page.locator('html')).toHaveAttribute('lang', language);
+        await expect(page.locator('label[for="reviewer-similarity"]')).toHaveText(label);
+    }
+    await page.locator('#similar-reset-btn').click();
+    await expect(similarity).toBeChecked();
+    await expect(filters).not.toBeChecked();
+});

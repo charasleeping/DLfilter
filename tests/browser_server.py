@@ -1,6 +1,7 @@
 """Serve disposable catalogue fixtures for Playwright; never opens the user's data."""
 import json
 import pickle
+import sqlite3
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -28,6 +29,15 @@ if __name__ == '__main__':
     from module.export_vectors import export_vectors
     export_vectors(vectors, DATA_DIR)
     os.environ['DLFILTER_CACHE_DIR'] = str(DATA_DIR / 'cache')
+    cache = DATA_DIR / 'cache'
+    cache.mkdir()
+    with sqlite3.connect(cache / 'review-tags.sqlite') as connection:
+        connection.execute("""CREATE TABLE review_works (
+            work_id TEXT PRIMARY KEY, review_count INTEGER NOT NULL,
+            state TEXT NOT NULL, tags TEXT, updated_at INTEGER
+        )""")
+        connection.execute("INSERT INTO review_works VALUES ('BJ123456',10,'complete',?,0)",
+                           (json.dumps({'001': 10, '003': 2}),))
     os.environ['DLFILTER_PORT'] = '8765'
     if os.environ.get('DLFILTER_TEST_BACKEND') == 'python':
         uvicorn.run('reference.python_app:app', host='127.0.0.1', port=8765)

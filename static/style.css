@@ -757,3 +757,5 @@ input.hint-highlight {
     to { opacity: 1; }
 }
 #catalogue-close { align-self: end; margin: .25rem .5rem; border: 0; background: transparent; color: inherit; font-size: 1.6rem; line-height: 1; padding: .4rem; }
+
+#scoring-hint { white-space: pre-line; }

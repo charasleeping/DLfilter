@@ -27,7 +27,11 @@ test('first-time setup languages, themes, import and background settings',async(
     await page.emulateMedia({reducedMotion:'no-preference'});
     await page.locator('#catalogue-close').click();
     await expect(dialog).toBeHidden();
-    await page.locator('#catalogue-download-button').click();
+    const notice = page.locator('#catalogue-search-notice');
+    await expect(notice).toContainText('No catalogue is installed');
+    await expect(page.locator('#search-btn')).toBeDisabled();
+    await notice.getByRole('button', {name:'Catalogue settings'}).click();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await page.locator('#catalogue-download-button').click();
@@ -57,8 +61,20 @@ test('first-time setup languages, themes, import and background settings',async(
     await dialog.locator('#setup-file').setInputFiles(archive);
     await expect(dialog.locator('#setup-install-status')).toHaveText('Catalogue ready',{timeout:20000});
     await expect(dialog.locator('#setup-title-status')).toContainText('up to date');
+    const reviews = dialog.locator('#setup-review-action');
+    await expect(reviews).toHaveText('Start collection');
+    await expect(reviews).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Check for catalogue updates' }).click();
+    await expect(dialog.locator('#setup-update-ranges li')).toHaveCount(4);
+    await expect(dialog.getByRole('button', { name: 'Start update' })).toBeEnabled();
+    await expect(dialog.locator('#setup-review-coverage')).toContainText('With tags: 0 · Without tags: 0 · Failed: 0');
+    await reviews.click();
+    // The fixture has no reviewed works with uncollected tags, so this batch
+    // completes locally without contacting DLsite.
+    await expect(dialog.locator('#setup-review-status')).toHaveText('Collection complete.');
     await page.locator('#catalogue-close').click();
     await expect(page.locator('#copy-tags-btn')).toBeEnabled();
+    await expect(notice).toBeHidden();
     await expect(page.locator('#catalogue-download-button')).toHaveAccessibleName('Catalogue settings');
     await page.locator('#catalog-query').fill('magic');await page.locator('#search-btn').click();
     await expect(page.locator('#catalog-card-container .catalog-card').first()).toBeVisible();

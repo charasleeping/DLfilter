@@ -43,7 +43,12 @@ def setup_server(tmp_path):
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     class Handler(http.server.SimpleHTTPRequestHandler):
         def do_GET(self):
-            if self.path=='/slow.zip':
+            if '/new/work/api?date=' in self.path:
+                feed_file = tmp_path / (self.path.split('date=')[-1] + '.json')
+                body = feed_file.read_bytes() if feed_file.exists() else b'{"meta":{"code":400}}'
+                self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers()
+                self.wfile.write(body)
+            elif self.path=='/slow.zip':
                 self.send_response(200);self.send_header('Content-Length',str(10*1024*1024));self.end_headers()
                 try:
                     for _ in range(1280): self.wfile.write(b'x'*8192);self.wfile.flush();time.sleep(.02)
@@ -53,7 +58,7 @@ def setup_server(tmp_path):
     web=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
     threading.Thread(target=web.serve_forever,daemon=True).start()
     (root/'manifest-base.txt').write_text(f'http://127.0.0.1:{web.server_port}')
-    env=dict(os.environ,DLFILTER_DB_MANIFEST_URL=f'http://127.0.0.1:{web.server_port}/manifest.json',DLFILTER_ROOT=str(root),DLFILTER_DATA_DIR=str(root/'data'),DLFILTER_CACHE_DIR=str(root/'cache'),DLFILTER_PRESETS_DIR=str(root/'presets'),DLFILTER_PORT=str(port),DLFILTER_HOST='127.0.0.1',DLFILTER_TITLE_PYTHON=sys.executable)
+    env=dict(os.environ,DLFILTER_DB_MANIFEST_URL=f'http://127.0.0.1:{web.server_port}/manifest.json',DLFILTER_CATALOGUE_FEED_ORIGIN=f'http://127.0.0.1:{web.server_port}',DLFILTER_ROOT=str(root),DLFILTER_DATA_DIR=str(root/'data'),DLFILTER_CACHE_DIR=str(root/'cache'),DLFILTER_PRESETS_DIR=str(root/'presets'),DLFILTER_PORT=str(port),DLFILTER_HOST='127.0.0.1',DLFILTER_TITLE_PYTHON=sys.executable)
     log=(tmp_path/'server.log').open('w+')
     server=subprocess.Popen([str(BINARY),'serve'],env=env,stdout=log,stderr=log)
     session=requests.Session();session.trust_env=False
@@ -283,3 +288,61 @@ def test_cancel_download_and_duplicate_submission(setup_server,tmp_path):
     assert request('/api/setup/cancel',method='POST',headers=headers).ok
     wait_for(lambda:request('/api/setup/status').json(),lambda s:s['installation']['state']=='cancelled',timeout=5)
     assert not (root/'data').exists()
+
+def test_catalogue_update_retry_and_swap_preserve_title_and_reviewer_data(setup_server, tmp_path):
+    request, headers, root = setup_server
+    assert install(request, headers, archive(tmp_path))['ready']
+    new = {
+        "id": "BJ456789", "name": "New catalogue book", "siteId": "books",
+        "type": {"id": "MNG"}, "ageCategory": 1, "tags": [{"id": "001"}],
+        "reviewCount": 1, "inservice": 1, "rate": {"averageStar": 45}
+    }
+    (tmp_path / '2025-01-01.json').write_text(json.dumps({"meta":{"code":200},"data":{"products":[new]}}))
+    cache = root / 'cache'
+    with sqlite3.connect(cache / 'titles.sqlite') as db:
+        db.execute('CREATE TABLE IF NOT EXISTS collected_titles(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,language TEXT NOT NULL,title TEXT,UNIQUE(id,language))')
+        db.execute("INSERT INTO collected_titles(id,language,title) VALUES('RJ01000001','ENG','Preserved translation')")
+    with sqlite3.connect(cache / 'review-tags.sqlite') as db:
+        db.execute("INSERT INTO review_works VALUES('RJ01000001',2,'complete',?,0)", ('{"001":12}',))
+    endpoint = '/api/setup/catalogue-update/'
+    options = {'start':'2025-01-01','end':'2025-01-02','sources':['books']}
+    assert len(request(endpoint+'check', method='POST', headers=headers, json=options).json()['ranges']) == 1
+    assert request(endpoint+'start', method='POST', headers=headers, json=options).ok
+    read = lambda: request('/api/setup/status').json()['catalogue_update']
+    failure = wait_for(read, lambda job: job['state']=='error')
+    assert failure['done'] == 1
+    assert request('/api/search',params={'q':'New catalogue book'}).json()['total'] == 0
+    (tmp_path / '2025-01-02.json').write_text(json.dumps({"meta":{"code":200},"data":{"products":[]}}))
+    request.restart()
+    assert read()['state'] == 'paused'
+    headers = {'x-dlfilter-token':request('/api/setup/status').json()['token']}
+    assert request(endpoint+'start', method='POST', headers=headers, json={}).ok
+    result = wait_for(read, lambda job: job['state'] in ('complete','error'))
+    assert result['state']=='complete',result
+    assert (result['done'],result['added']) == (2,1)
+    assert request('/api/search',params={'q':'New catalogue book'}).json()['total'] == 1
+    assert request('/api/search',params={'q':'Preserved translation'}).json()['total'] == 1
+    old = request('/api/works',params={'rj_id':'RJ01000001'}).json()['works']['RJ01000001']
+    assert old['reviewerTags'] == [{'id':'001','votes':12}]
+    request.restart()
+    assert request('/api/search',params={'q':'New catalogue book'}).json()['total'] == 1
+
+def test_catalogue_recovery_and_discard_keep_installed_database(setup_server, tmp_path):
+    request, headers, root = setup_server
+    assert install(request, headers, archive(tmp_path))['ready']
+    store = root / 'data' / '.dlfilter'
+    store.mkdir()
+    (store / 'active.json').write_text('{invalid')
+    request.restart()
+    headers = {'x-dlfilter-token':request('/api/setup/status').json()['token']}
+    endpoint = '/api/setup/catalogue-update/'
+    options = {'start':'2025-01-01','end':'2025-01-01','sources':['books']}
+    assert request(endpoint+'start', method='POST', headers=headers, json=options).ok
+    result = wait_for(lambda:request('/api/setup/status').json()['catalogue_update'], lambda job:job['state']=='error')
+    assert result['can_discard']
+    pending = store/'pending.json'
+    staged = store/'generations'/json.loads(pending.read_text())['id']
+    assert staged.is_dir()
+    assert request(endpoint+'discard', method='POST', headers=headers).ok
+    assert not pending.exists() and not staged.exists()
+    assert request('/api/search',params={'q':'magic','ages':'000'}).json()['total'] > 0

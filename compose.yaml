@@ -9,6 +9,7 @@ services:
       - ./database:/data:ro
       - presets:/presets  # saved search presets
       - search-cache:/cache
+      - catalogue-store:/catalogue
     restart: unless-stopped
 
   # Update the database with a local copy of the embedding model (no model download):
@@ -35,3 +36,4 @@ services:
 volumes:
   presets:
   search-cache:
+  catalogue-store:

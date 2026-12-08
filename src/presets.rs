@@ -13,6 +13,8 @@ pub struct Slider {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preset {
+    pub reviewer_similarity: bool,
+    pub reviewer_filters: bool,
     pub rj_id: String,
     pub q: String,
     pub field: String,
@@ -30,6 +32,8 @@ pub struct Preset {
 impl Default for Preset {
     fn default() -> Self {
         Self {
+            reviewer_similarity: true,
+            reviewer_filters: false,
             rj_id: String::new(),
             q: String::new(),
             field: "all".into(),

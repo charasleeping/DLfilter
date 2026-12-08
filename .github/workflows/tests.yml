@@ -65,7 +65,12 @@ jobs:
         with:
           context: .
           target: ${{ matrix.target }}
+          tags: dlfilter-ci:${{ matrix.target }}
+          load: ${{ matrix.target == 'serve' }}
           push: false
+      - name: Update a read-only starter catalogue in Docker
+        if: matrix.target == 'serve'
+        run: python3 scripts/smoke_docker_update.py dlfilter-ci:serve
   native-package:
     runs-on: ${{ matrix.os }}
     strategy:

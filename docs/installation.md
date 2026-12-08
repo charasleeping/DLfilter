@@ -22,6 +22,26 @@ Preserve the search cache directory if you want to retain collected titles and a
 
 This does not add separately numbered translated editions or refresh product statistics. Full catalogue maintenance remains in [the database guide](database.md). Supplemental titles are local to this catalogue path; moving or replacing the catalogue may require recollection. Stop collection before maintenance.
 
+
+## Update an installed catalogue
+
+Open **Catalogue settings → Check for catalogue updates → Start update**. The
+native app fetches daily release listings directly from DLsite through
+yesterday in Japan. Use **Backfill date range** to add older listings from
+selected sources. The GitHub serving ZIP provides a starting snapshot.
+
+Keep DLFilter open to collect in the background. Pause and resume updates in
+Catalogue Settings. A staged update keeps Search available. DLFilter applies
+the new catalogue after validating it and retains collected titles and review
+votes. The catalogue directory needs writable space for a staged copy. Set
+`DLFILTER_CATALOGUE_STORE_DIR` to a persistent writable directory if the
+starting snapshot is on a read-only mount.
+
+Reviewer-tag **Start collection** continues through the eligible catalogue
+and shows overall coverage. Use **Pause** and **Resume** to manage the saved
+run. Each of the three background jobs uses DLsite separately, so pause any
+active collection before starting a different job.
+
 ## Source checkout
 
 ```sh
@@ -76,7 +96,7 @@ Install a serving catalogue into `database/` on the host, then:
 docker compose up -d
 ```
 
-Compose builds the image locally, binds port 8000 to localhost, mounts the catalogue read-only, and stores presets/cache in named volumes. It does not download a catalogue automatically. The serving image includes the private title helper. Browser title collection writes to the cache volume, never to the read-only main catalogue. Full updates use the separate Python `update` profile in `compose.yaml`; stop the serving container first.
+Compose builds the image locally, binds port 8000 to localhost, mounts the catalogue read-only, and stores presets/cache in named volumes. It does not download a catalogue automatically. The serving image includes the private title helper. Browser title collection writes to the cache volume, never to the read-only main catalogue. The serving image uses a writable `/catalogue` volume for native updates alongside the read-only starter. The separate Python `update` profile in `compose.yaml` remains available for raw-catalogue maintenance.
 
 ## Troubleshooting
 

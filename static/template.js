@@ -108,6 +108,21 @@ function catalogCardTemplate(work, find_similar_label) {
         )
     );
 
+    if (work.reviewerTags?.length) {
+        const labels = reviewerLabels[lang] || reviewerLabels.en_US;
+        const numbers = new Intl.NumberFormat(lang.replace("_", "-"));
+        const section = $("<section>", { class: "reviewer-tags mt-2" }).append($("<b>").text(labels.heading));
+        const list = $("<div>", { class: "d-flex flex-wrap gap-1 mt-1" });
+        for (const tag of work.reviewerTags) {
+            const genre = locale_data?.genres[tag.id];
+            if (genre) {
+                const label = [genre.name, labels.votes + ": " + numbers.format(tag.votes)].join(" · ");
+                list.append(badge("text-secondary-emphasis bg-secondary-subtle border", label));
+            }
+        }
+        if (list.children().length) details.find(".work-card-content").append(section.append(list));
+    }
+
     return $("<div>", { "class": "col-xxl-3 col-xl-4 col-sm-6 col-12" }).append(
         $("<div>", { "class": "work-card catalog-card rounded-3 shadow-sm" }).append(
             thumb,

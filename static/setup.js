@@ -9,7 +9,25 @@
         zh_TW:{interface:'介面語言',theme:'淺色 / 深色',catalogue:'作品目錄',coverage:'支援 RJ、BJ、VJ。實際收錄作品與翻譯標題取決於安裝的目錄。',destination:'儲存至',source:'下載來源',download:'下載目錄',import:'匯入目錄 ZIP',permission:'下載會連線至上述來源並使用磁碟空間。選擇下載繼續，或匯入已有的 ZIP。',cancel:'取消安裝',search:'開始搜尋',titles:'偏好的標題語言',collect:'選擇你用來搜尋的語言。',consent:'收集期間會在背景連線至 DLsite，可能需要數小時。',whileCollecting:'請保持 DLFilter 開啟，期間可使用現有標題搜尋。',start:'儲存並在背景收集',pause:'暫停收集',closing:'使用時請保持啟動視窗開啟。關閉視窗會停止伺服器；已收集的標題會保留。',back:'返回搜尋',settings:'目錄設定',idle:'選擇下載或匯入搜尋用目錄 ZIP。',running:'處理中',complete:'完成',error:'無法完成。請查看詳細資訊後重試。',cancelled:'已取消，可稍後重試。',paused:'已暫停；已完成的標題已儲存。',download_phase:'正在下載目錄',extract:'正在檢查並解壓縮目錄',prepare:'正在準備搜尋索引',ready:'目錄已就緒',processed:'已處理',added:'新增標題',remaining:'剩餘',connection:'無法連線至 DLFilter。請保持啟動視窗開啟後重試。',saved:'已儲存偏好。目錄就緒後開始收集。',size:'下載大小',unknown:'下載開始時顯示',retry:'重試',details:'詳細資訊',background:'正在背景收集標題',title_complete:'此目錄所選語言的標題已收集完畢。',title_idle:'目前沒有收集標題。',title_problem:'標題收集需要處理',title_paused:'標題收集已暫停'},
         zh_CN:{interface:'界面语言',theme:'浅色 / 深色',catalogue:'作品目录',coverage:'支持 RJ、BJ、VJ。实际收录作品与翻译标题取决于安装的目录。',destination:'保存至',source:'下载来源',download:'下载目录',import:'导入目录 ZIP',permission:'下载会连接至上述来源并使用磁盘空间。选择下载继续，或导入已有的 ZIP。',cancel:'取消安装',search:'开始搜索',titles:'偏好的标题语言',collect:'选择你用来搜索的语言。',consent:'收集期间会在后台连接至 DLsite，可能需要数小时。',whileCollecting:'请保持 DLFilter 开启，期间可使用现有标题搜索。',start:'保存并在后台收集',pause:'暂停收集',closing:'使用时请保持启动窗口开启。关闭窗口会停止服务器；已收集的标题会保留。',back:'返回搜索',settings:'目录设置',idle:'选择下载或导入搜索用目录 ZIP。',running:'处理中',complete:'完成',error:'无法完成。请查看详细信息后重试。',cancelled:'已取消，可稍后重试。',paused:'已暂停；已完成的标题已保存。',download_phase:'正在下载目录',extract:'正在检查并解压目录',prepare:'正在准备搜索索引',ready:'目录已就绪',processed:'已处理',added:'新增标题',remaining:'剩余',connection:'无法连接至 DLFilter。请保持启动窗口开启后重试。',saved:'已保存偏好。目录就绪后开始收集。',size:'下载大小',unknown:'下载开始时显示',retry:'重试',details:'详细信息',background:'正在后台收集标题',title_complete:'此目录所选语言的标题已收集完毕。',title_idle:'目前没有收集标题。',title_problem:'标题收集需要处理',title_paused:'标题收集已暂停'}
     };
-    let locale='en_US', token='', latest=null, initialized=false, pending=false;
+    const searchNotices = {
+        en_US: {
+            missing: 'No catalogue is installed. Download or import one to enable search.',
+            preparing: 'Preparing the catalogue. Search will be available when it is ready.'
+        },
+        ja_JP: {
+            missing: 'カタログがありません。検索するにはカタログをダウンロードまたはインポートしてください。',
+            preparing: 'カタログを準備しています。準備が完了すると検索できます。'
+        },
+        zh_CN: {
+            missing: '尚未安装目录。请下载或导入目录以启用搜索。',
+            preparing: '正在准备目录，完成后即可搜索。'
+        },
+        zh_TW: {
+            missing: '尚未安裝目錄。請下載或匯入目錄以啟用搜尋。',
+            preparing: '正在準備目錄，完成後即可搜尋。'
+        }
+    };
+    let locale='en_US', token='', latest=null, initialized=false, statusRequest;
     const el=id=>document.getElementById(id), text=key=>texts[locale]?.[key]||english[key]||key;
     const dialog=el('catalogue-dialog');
     function translate(){
@@ -20,7 +38,117 @@
     }
     function message(e,value){if(e&&e.textContent!==value)e.textContent=value;}
     function format(job){if(job.state==='running')return `${text(job.phase==='download'?'download_phase':job.phase)||text('running')} · ${['download','import'].includes(job.phase)?(job.done/1048576).toFixed(1)+' MB':job.done.toLocaleString()} / ${job.total?(job.total/1048576).toFixed(1)+' MB':text('unknown')}`;return text(job.state||'idle');}
+    let reviewAction = false;
+    let reviewError = '';
+    let updatePreview = null, updateBusy = false, updateError = "";
+    const formatProgress = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) =>
+        new Intl.NumberFormat(locale.replace('_', '-')).format(values[key] || 0));
+    function renderUpdate(s) {
+        const words = catalogueUpdateLabels[locale] || catalogueUpdateLabels.en_US;
+        const job = s.catalogue_update || {};
+        const running = job.state === 'running';
+        const paused = job.state === 'paused' || job.state === 'error';
+        const blocked = s.titles.state === 'running' || s.reviewer_tags?.state === 'running';
+        el('setup-update').hidden = !s.ready;
+        for (const [id, key] of Object.entries({check:'check', 'backfill-label':'backfill',
+            'from-label':'from', 'to-label':'to', 'sources-label':'sources', preview:'preview'})) {
+            message(el('setup-update-' + id), words[key]);
+        }
+        el('setup-update-check').disabled = running || paused || updateBusy;
+        el('setup-update-preview').disabled = running || paused || updateBusy;
+        const ranges = running || paused ? job.ranges : updatePreview?.ranges || job.ranges;
+        const list = el('setup-update-ranges');
+        const summary = (ranges || []).map(r => r.source + ' · ' + r.start + ' – ' + r.end +
+            (r.covered_through ? ' · ' + words.through + ' ' + r.covered_through : '') + (r.inferred ? ' (' + words.inferred + ')' : ''));
+        if (JSON.stringify(summary) !== list.dataset.ranges) {
+            list.dataset.ranges = JSON.stringify(summary);
+            list.replaceChildren(...summary.map(value => Object.assign(document.createElement('li'), {textContent:value})));
+        }
+        const bar = el('setup-update-progress');
+        bar.hidden = !job.total || (!running && !paused && job.state !== 'complete');
+        bar.max = job.total || 1; bar.value = job.done || 0;
+        bar.setAttribute('aria-label', words.check);
+        const button = el('setup-update-action');
+        button.hidden = !(running || paused || updatePreview?.ranges.length);
+        button.disabled = updateBusy || (!running && blocked);
+        message(button, running ? words.pause : paused ? words.resume : words.start);
+        const discard = el('setup-update-discard');
+        discard.hidden = running || !job.can_discard;
+        discard.disabled = updateBusy;
+        message(discard, words.discard);
+        const status = updateError || job.message ||
+            (running ? (job.phase === 'preparing' ? words.preparing : formatProgress(words.progress, job)) :
+             paused ? (reviewerLabels[locale] || reviewerLabels.en_US).paused :
+             updatePreview ? (updatePreview.ranges.length ? formatProgress(words.estimate, {total:updatePreview.total}) : words.current) :
+             words[job.state] || '');
+        message(el('setup-update-status'), status);
+    }
+    async function updateRequest(route, options) {
+        if (updateBusy || !latest?.ready) return;
+        updateBusy = true; updateError = '';
+        renderUpdate(latest);
+        try {
+            const response = await fetch('/api/setup/catalogue-update/' + route, {
+                method:'POST', headers:{'Content-Type':'application/json','x-dlfilter-token':token}, body:JSON.stringify(options)
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message || text('error'));
+            if (route === 'check') {
+                const total = result.ranges.reduce((sum,r) => sum + Math.round((Date.parse(r.end)-Date.parse(r.start))/86400000)+1,0);
+                updatePreview = {options, ranges:result.ranges, total};
+            } else updatePreview = null;
+            await pollAfterAction();
+        } catch (error) { updateError = error.message; }
+        finally { updateBusy = false; renderUpdate(latest); }
+    }
+    el('setup-update-check').onclick = () => updateRequest('check', {});
+    el('setup-update-preview').onclick = () => {
+        const start = el('setup-update-from').value, end = el('setup-update-to').value;
+        const sources = [...dialog.querySelectorAll('[name="update-source"]:checked')].map(box => box.value);
+        if (start && end && sources.length) updateRequest('check', {start,end,sources});
+        else { updateError = catalogueUpdateLabels[locale].invalidRange; renderUpdate(latest); }
+    };
+    el('setup-update-action').onclick = () => updateRequest(
+        latest?.catalogue_update?.state === 'running' ? 'pause' : 'start', updatePreview?.options || {});
+    el('setup-update-discard').onclick = () => {
+        if (confirm(catalogueUpdateLabels[locale].discardConfirm)) updateRequest('discard', {});
+    };
+    function renderReviews(s) {
+        const job = s.reviewer_tags;
+        const labels = reviewerLabels[locale] || reviewerLabels.en_US;
+        const button = el('setup-review-action');
+        message(el('setup-review-heading'), labels.heading);
+        const words = catalogueUpdateLabels[locale] || catalogueUpdateLabels.en_US;
+        message(el('setup-review-intro'), words.intro);
+        const running = job?.state === 'running';
+        const canResume = job?.state === 'paused' || job?.state === 'error';
+        const titleBusy = s.titles.state === 'running' || s.catalogue_update?.state === 'running';
+        button.disabled = !s.ready || titleBusy || reviewAction || job?.pausing;
+        message(button, running ? labels.pause : canResume ? labels.resume : job?.failed && job?.eligible - job?.checked === job?.failed ? words.retry : words.collect);
+        const overall = el('setup-review-overall');
+        const progressLabel = formatProgress(words.overall, {...job, remaining:(job?.eligible || 0)-(job?.checked || 0)});
+        overall.hidden = !s.ready || !job?.eligible;
+        overall.max = job?.eligible || 1;
+        overall.value = job?.checked || 0;
+        overall.setAttribute('aria-label', progressLabel);
+        message(el('setup-review-coverage'), s.ready && job ? progressLabel + ' · ' + formatProgress(labels.coverage,
+            {with:job.with_tags, without:job.without_tags, failed:job.failed}) : '');
+        const status = !s.ready ? labels.noCatalogue : titleBusy ? labels.busy : job?.pausing ? labels.pausing :
+            running ? text('running') : job?.state === 'complete' ? words.collected : job?.state === 'partial' ? words.partial : labels[job?.state] || '';
+        message(el('setup-review-status'), reviewError ? labels.error : status);
+        const detail = reviewError || job?.message;
+        el('setup-review-details').hidden = !detail;
+        message(el('setup-review-message'), detail || '');
+    }
     function render(s){
+        renderReviews(s);
+        renderUpdate(s);
+        el('catalogue-search-notice').hidden = s.ready;
+        if (!s.ready) {
+            const status = s.installation.state === 'running' ? 'preparing' : 'missing';
+            message(el('catalogue-search-notice-message'), searchNotices[locale][status]);
+            message(el('catalogue-search-notice-open'), text('settings'));
+        }
         {
             const button=el('catalogue-download-button'), dialog=el('catalogue-dialog');
             const label=s.titles.state==='running'?text('background'):text('settings');
@@ -50,7 +178,7 @@
         const busy=Boolean(collectionRequest) || (running && !s.preferences.enabled);
         const words=collectionWords[locale] || collectionWords.en_US;
         if(!initialized){document.querySelectorAll('[name=title-language]').forEach(e=>e.checked=s.preferences.languages.length?s.preferences.languages.includes(e.value):({en_US:'ENG',zh_TW:'CHI_HANT',zh_CN:'CHI_HANS'}[locale]===e.value));initialized=true;}
-        button.disabled=busy || (!running && !dialog.querySelector('[name="title-language"]:checked'));
+        button.disabled=busy || s.catalogue_update?.state === 'running' || s.reviewer_tags?.state === 'running' || (!running && !dialog.querySelector('[name="title-language"]:checked'));
         button.classList.toggle('pause',running);
         button.classList.toggle('loading',busy);
         button.setAttribute('aria-busy',String(busy));
@@ -60,8 +188,38 @@
         el('setup-terminate').textContent=words[3];
 
     }
-    async function poll(){try{const r=await fetch('/api/setup/status');if(!r.ok)return;latest=await r.json();token=latest.token;translate();}catch(_){message(el('setup-error'),text('connection'));}}
-    async function action(path,body){pending=true;try{const r=await fetch('/api/setup/'+path,{method:'POST',headers:{'x-dlfilter-token':token,...(body instanceof FormData?{}:{'content-type':'application/json'})},body:body instanceof FormData?body:body?JSON.stringify(body):undefined});const result=await r.json();if(!r.ok)throw new Error(result.message||text('error'));await poll();return true;}catch(e){message(el('setup-error'),e.message);return false;}finally{pending=false;}}
+    function poll() {
+        if (!statusRequest) {
+            statusRequest = fetch('/api/setup/status').then(async response => {
+                if (!response.ok) return;
+                const previous = latest;
+                latest = await response.json();
+                token = latest.token;
+                translate();
+                if (previous && previous.catalogue_revision !== latest.catalogue_revision) {
+                    window.dispatchEvent(new Event('dlfilter:catalogue-updated'));
+                }
+            }).catch(() => message(el('setup-error'), text('connection')))
+                .finally(() => { statusRequest = null; });
+        }
+        return statusRequest;
+    }
+    async function pollAfterAction() {
+        if (statusRequest) await statusRequest;
+        await poll();
+    }
+    async function action(path,body){
+        try {
+            const r=await fetch('/api/setup/'+path,{method:'POST',headers:{'x-dlfilter-token':token,...(body instanceof FormData?{}:{'content-type':'application/json'})},body:body instanceof FormData?body:body?JSON.stringify(body):undefined});
+            const result=await r.json();
+            if(!r.ok)throw new Error(result.message||text('error'));
+            await pollAfterAction();
+            return true;
+        } catch(e) {
+            message(el('setup-error'),e.message);
+            return false;
+        }
+    }
     const collectionWords={
         en_US:['Start collection','Pause','Resume','Terminate','Discard only titles and lookup progress from this collection? Your catalogue and earlier titles will be kept.'],
         ja_JP:['収集を開始','一時停止','再開','終了','今回収集したタイトルと進捗のみを削除しますか？'],
@@ -91,7 +249,27 @@
             if(confirm((collectionWords[locale]||collectionWords.en_US)[4])) collectionAction('titles/terminate');
         };
 
+        el('setup-review-action').onclick = async () => {
+            if (reviewAction || !latest?.ready) return;
+            reviewAction = true;
+            reviewError = '';
+            renderReviews(latest);
+            const route = latest.reviewer_tags?.state === 'running' ? 'pause' : 'start';
+            try {
+                const response = await fetch('/api/setup/reviewer-tags/' + route, {
+                    method: 'POST', headers: {'x-dlfilter-token': token}
+                });
+                if (!response.ok) throw new Error((await response.json()).message || text('error'));
+                await pollAfterAction();
+            } catch (error) {
+                reviewError = error.message;
+            } finally {
+                reviewAction = false;
+                renderReviews(latest);
+            }
+        };
         el('catalogue-download-button').onclick=openDialog;
+        el('catalogue-search-notice-open').onclick=openDialog;
         el('catalogue-close').onclick=closeDialog;
         dialog.oncancel=event=>{event.preventDefault();closeDialog();};
         dialog.onclick=event=>{
@@ -114,7 +292,11 @@
         dialog.close();
         closing=false;
     }
-    function openDialog(){dialog.showModal();}
+    function openDialog(){dialog.showModal();poll();}
     new MutationObserver(translate).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
-    translate();poll();setInterval(poll,1500);
+    translate();poll();
+    setInterval(() => {
+        if (!latest || dialog.open || [latest.installation,latest.titles,latest.reviewer_tags,latest.catalogue_update]
+            .some(job => job?.state === 'running')) poll();
+    },1500);
 })();

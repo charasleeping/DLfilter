@@ -1,8 +1,10 @@
 mod api;
 mod assets;
+mod catalogue_update;
 mod config;
 mod engine;
 mod presets;
+mod reviewer;
 mod setup;
 mod titles;
 use anyhow::{Result, ensure};
@@ -29,18 +31,23 @@ enum Command {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let cfg = config::Config::load()?;
+    let active = if matches!(cli.command, Command::Serve { .. }) {
+        cfg.clone()
+    } else {
+        catalogue_update::active(&cfg)?
+    };
     if !matches!(cli.command, Command::Serve { .. }) {
         ensure!(
-            cfg.database().is_file(),
+            active.database().is_file(),
             "Database missing at {}. Extract a database bundle into this data directory; see docs/database.md.",
-            cfg.database().display()
+            active.database().display()
         );
     }
     match cli.command {
         Command::Doctor => {
-            let db = engine::readonly(&cfg.database())?;
+            let db = engine::readonly(&active.database())?;
             assets::required_database(&db)?;
-            let vectors = assets::vectors(&cfg.data)?;
+            let vectors = assets::vectors(&active.data)?;
             let count: i64 = db.query_row("SELECT COUNT(*) FROM maniax", [], |r| r.get(0))?;
             println!(
                 "Database: {} works\nGenres: {}\nCache: {}",
@@ -51,7 +58,7 @@ async fn main() -> Result<()> {
         }
         Command::Prepare { force } => {
             let start = std::time::Instant::now();
-            let e = engine::Engine::load(cfg, force)?;
+            let e = catalogue_update::load(&cfg, force)?;
             println!(
                 "Prepared {} works in {:.3}s",
                 e.data.works.len(),

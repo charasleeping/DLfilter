@@ -85,7 +85,7 @@
         }
     </style>
 <link rel="stylesheet" href="/static/setup.css?v=inline-dialog-4"/>
-<script defer src="/static/setup.js?v=inline-dialog-5"></script>
+<script defer src="{{ asset_url('setup.js') }}"></script>
 </head>
 <body>
 <header>
@@ -283,9 +283,41 @@
 <section aria-labelledby="catalogue-heading"><h2 id="catalogue-heading" data-i18n="catalogue">Catalogue</h2><p id="setup-coverage" data-i18n="coverage">Supported IDs: RJ, BJ and VJ. Available works and translated titles depend on the catalogue you install.</p><dl><dt data-i18n="destination">Save to</dt><dd id="setup-destination"></dd><dt data-i18n="source">Download source</dt><dd id="setup-source"></dd></dl>
 <div id="setup-install-actions"><button id="setup-download" type="button" data-i18n="download">Download catalogue</button><label class="file-label"><span data-i18n="import">Import catalogue ZIP</span><input id="setup-file" type="file" accept=".zip,application/zip"></label><p data-i18n="permission">Downloading contacts the source shown above and uses local disk space. Choose Download to continue, or import a ZIP you already have.</p></div>
 <div role="status" aria-live="polite"><p id="setup-install-status"></p><progress id="setup-progress" max="1" value="0" aria-label="Catalogue progress"></progress><p id="setup-error"></p></div><button id="setup-cancel" type="button" hidden data-i18n="cancel">Cancel installation</button>
+<div id="setup-update" hidden>
+  <button id="setup-update-check" type="button"></button>
+  <details id="setup-update-backfill" class="mt-2">
+    <summary id="setup-update-backfill-label"></summary>
+    <label><span id="setup-update-from-label"></span> <input id="setup-update-from" type="date"></label>
+    <label><span id="setup-update-to-label"></span> <input id="setup-update-to" type="date"></label>
+    <fieldset><legend id="setup-update-sources-label"></legend>
+      <label><input type="checkbox" name="update-source" value="maniax" checked> RJ (maniax)</label>
+      <label><input type="checkbox" name="update-source" value="books" checked> BJ (books)</label>
+      <label><input type="checkbox" name="update-source" value="pro" checked> VJ (pro)</label>
+      <label><input type="checkbox" name="update-source" value="soft" checked> VJ (soft)</label>
+    </fieldset>
+    <button id="setup-update-preview" type="button"></button>
+  </details>
+  <p id="setup-update-status" class="mt-2" role="status"></p>
+  <ul id="setup-update-ranges"></ul>
+  <progress id="setup-update-progress" max="1" value="0" hidden></progress>
+  <button id="setup-update-action" type="button" hidden></button>
+  <button id="setup-update-discard" type="button" hidden></button>
+</div>
 </section>
 <section aria-labelledby="titles-heading"><h2 id="titles-heading" data-i18n="titles">Preferred title languages</h2><fieldset><legend data-i18n="collect">Choose the languages you search in.</legend><label><input type="checkbox" name="title-language" value="ENG"> English</label><label><input type="checkbox" name="title-language" value="CHI_HANT"> 正體中文</label><label><input type="checkbox" name="title-language" value="CHI_HANS"> 简体中文</label></fieldset>
 <p><span data-i18n="consent">Collection contacts DLsite in the background. It can take hours.</span><br/><span data-i18n="whileCollecting">Keep DLFilter open and search using available titles meanwhile.</span></p><div class="collection-actions"><button id="setup-titles-start" disabled type="button">Start collection</button><button id="setup-terminate" type="button" hidden>Terminate</button></div><p id="setup-title-status" role="status" aria-live="polite"></p></section>
+<section aria-labelledby="setup-review-heading">
+  <h2 id="setup-review-heading">Reviewer tags</h2>
+  <p id="setup-review-intro">Collect reviewer votes for eligible works while DLFilter stays open.</p>
+  <p id="setup-review-coverage" class="mb-1"></p>
+  <progress id="setup-review-overall" max="1" value="0" hidden></progress>
+  <p id="setup-review-status" role="status"></p>
+  <details id="setup-review-details" class="mb-2 text-break" hidden>
+    <summary data-i18n="details">Details</summary>
+    <p id="setup-review-message" class="mb-0"></p>
+  </details>
+  <button id="setup-review-action" type="button" class="btn btn-outline-primary" disabled>Start collection</button>
+</section>
 </div></dialog>
 <button aria-label="Language: English" class="btn btn-outline-dark btn-circle rounded-circle shadow-sm" id="lang-toggle" title="Language: English" type="button"></button>
 <!-- theme switch -->
@@ -297,6 +329,10 @@
 <!-- search panel -->
 <div class="col-md-3 p-3 shadow-sm rounded-3" id="search-panel">
 <h4 style="text-align: center; margin-bottom: 15px;"><b id="search-title">Search</b></h4>
+<div class="alert alert-info p-2 mb-3" id="catalogue-search-notice" hidden>
+  <p class="mb-2" id="catalogue-search-notice-message" role="status"></p>
+  <button class="btn btn-sm btn-outline-primary" id="catalogue-search-notice-open" type="button">Catalogue settings</button>
+</div>
 <!-- tab 1: local catalogue search by title / circle / RJ ID -->
 <form autocomplete="off" id="catalog-search-form" novalidate="" role="search">
 <h5><label for="catalog-query" id="catalog-title">Search by</label></h5>
@@ -359,6 +395,18 @@
 <span id="advanced-panel-switch-label">Show advanced options</span>
 </button>
 <div class="collapse" id="advanced-options-panel">
+<div class="mb-3">
+  <div class="form-check">
+    <input class="form-check-input" type="checkbox" id="reviewer-similarity" checked>
+    <label class="form-check-label" for="reviewer-similarity">Use reviewer tags for similarity</label>
+  </div>
+  <div class="form-check">
+    <input class="form-check-input" type="checkbox" id="reviewer-filters" aria-describedby="reviewer-filter-hint">
+    <label class="form-check-label" for="reviewer-filters">Use reviewer tags in genre filters</label>
+  </div>
+  <small class="form-text" id="reviewer-filter-hint">Requires at least 10 votes per reviewer tag for Required and Excluded genres.</small>
+</div>
+
 <div class="row">
 <div class="col mb-3 advanced-option is-off">
 <h5><span class="form-check form-switch float-end mb-0"><input aria-label="Popularity weight" class="form-check-input" id="popularity-weight-enabled" role="switch" type="checkbox"/></span><i class="fa-solid fa-scale-unbalanced-flip"></i> <span id="popularity-weight-title">Popularity weight</span>
@@ -466,10 +514,9 @@
 <button aria-label="Random picks" class="btn btn-outline-primary flex-fill" id="similar-random-btn" title="Random picks" type="button"><i class="fa-solid fa-dice"></i> <span id="similar-random-label">Random</span></button>
 </div>
 </div>
-<small id="random-hint" class="form-text"></small>
 <!-- version and credits -->
 <div class="panel-footer text-end mt-3">
-<small class="version-box" id="welcome-version">ver 1.2.1</small>
+<small class="version-box" id="welcome-version">ver 1.3</small>
 <div class="credits form-text" id="credits">Originally by <a href="https://github.com/snowmeow2/DLfilter" rel="noopener noreferrer" target="_blank">snowmeow2</a>. Revived by <a href="https://github.com/charasleeping/DLfilter" rel="noopener noreferrer" target="_blank">charasleeping</a>.</div>
 </div>
 </div>

@@ -14,6 +14,17 @@ import urllib.request
 import zipfile
 
 
+def write_fixture(payload):
+    db=sqlite3.connect(payload/'works.sqlite')
+    db.execute('CREATE TABLE maniax ([index] TEXT PRIMARY KEY,name TEXT,description TEXT,maker TEXT,siteId TEXT,type TEXT,ageCategory INTEGER,tags TEXT,options TEXT,registDate TEXT,dlCount INTEGER,rate INTEGER,rateCount INTEGER,reviewCount INTEGER)')
+    db.execute("INSERT INTO maniax VALUES ('BJ123456','Smoke book','','Publisher','books','MNG',1,'#001#','#JPN#','2026-01-01',10,45,10,0)");db.commit();db.close()
+    names={l:'Fixture' for l in ('en_US','ja_JP','zh_TW','zh_CN')}
+    (payload/'genre_table.json').write_text(json.dumps({'001':dict(name=names,category=names,count=1)}))
+    (payload/'workformat.json').write_text(json.dumps({'MNG':dict(name=names,category=names)}))
+    raw=struct.pack('<ff',1,0);(payload/'genre_vectors.f32').write_bytes(raw)
+    (payload/'genre_vectors.json').write_text(json.dumps(dict(version=1,ids=['001'],dimension=2,sha256=hashlib.sha256(raw).hexdigest())))
+
+
 def smoke(archive):
     with tempfile.TemporaryDirectory() as folder:
         folder=Path(folder)
@@ -46,14 +57,7 @@ def smoke(archive):
                 html=response.read()
                 assert b'data-awaiting-catalogue' in html and b'catalogue-dialog' in html
             payload=folder/'fixture';payload.mkdir()
-            db=sqlite3.connect(payload/'works.sqlite')
-            db.execute('CREATE TABLE maniax ([index] TEXT PRIMARY KEY,name TEXT,description TEXT,maker TEXT,siteId TEXT,type TEXT,ageCategory INTEGER,tags TEXT,options TEXT,registDate TEXT,dlCount INTEGER,rate INTEGER,rateCount INTEGER,reviewCount INTEGER)')
-            db.execute("INSERT INTO maniax VALUES ('BJ123456','Smoke book','','Publisher','books','MNG',1,'#001#','#JPN#','2026-01-01',10,45,10,0)");db.commit();db.close()
-            names={l:'Fixture' for l in ('en_US','ja_JP','zh_TW','zh_CN')}
-            (payload/'genre_table.json').write_text(json.dumps({'001':dict(name=names,category=names,count=1)}))
-            (payload/'workformat.json').write_text(json.dumps({'MNG':dict(name=names,category=names)}))
-            raw=struct.pack('<ff',1,0);(payload/'genre_vectors.f32').write_bytes(raw)
-            (payload/'genre_vectors.json').write_text(json.dumps(dict(version=1,ids=['001'],dimension=2,sha256=hashlib.sha256(raw).hexdigest())))
+            write_fixture(payload)
             zip_path=folder/'fixture.zip'
             with zipfile.ZipFile(zip_path,'w') as z:
                 for file in payload.iterdir():z.write(file,file.name)

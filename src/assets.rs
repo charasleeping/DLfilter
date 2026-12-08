@@ -89,6 +89,14 @@ pub fn vectors(data: &Path) -> Result<Vectors> {
     })
 }
 pub fn fingerprint(cfg: &crate::config::Config) -> Result<String> {
+    fingerprint_with_build(cfg, true)
+}
+
+pub fn catalogue_identity(cfg: &crate::config::Config) -> Result<String> {
+    fingerprint_with_build(cfg, false)
+}
+
+fn fingerprint_with_build(cfg: &crate::config::Config, include_build: bool) -> Result<String> {
     let m = fs::metadata(cfg.database())?;
     let mut value = format!(
         "cache-v1-icu4x:{}:{}:{}",
@@ -96,7 +104,11 @@ pub fn fingerprint(cfg: &crate::config::Config) -> Result<String> {
         m.len(),
         m.modified()?.duration_since(UNIX_EPOCH)?.as_nanos()
     );
-    value.push_str(&digest(include_bytes!("../Cargo.lock")));
+    if include_build {
+        value.push_str(&digest(include_bytes!("../Cargo.lock")));
+    } else {
+        value.push_str(":catalogue-input-v1");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

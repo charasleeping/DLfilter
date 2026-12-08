@@ -40,6 +40,8 @@ pub fn split(s: &Option<String>) -> Vec<String> {
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+const SEARCH_CACHE_VERSION: u32 = 3;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Work {
     pub id: String,
@@ -68,6 +70,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Params {
+    pub reviewer_similarity: bool,
+    pub reviewer_filters: bool,
     pub q: String,
     pub field: String,
     pub ages: String,
@@ -88,6 +92,8 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
+            reviewer_similarity: true,
+            reviewer_filters: false,
             q: String::new(),
             field: "all".into(),
             ages: "100".into(),
@@ -153,6 +159,7 @@ type Flight = Arc<OnceLock<std::result::Result<Arc<Ranked>, String>>>;
 pub struct Engine {
     title_rank: Vec<u32>,
     pub titles: Mutex<crate::titles::TitleIndex>,
+    pub reviews: std::sync::RwLock<crate::reviewer::Index>,
     pub data: Snapshot,
     pub cfg: Config,
     pub genre_json: serde_json::Value,
@@ -187,22 +194,34 @@ fn weight(count: f64, mode: usize) -> f64 {
 }
 impl Engine {
     pub fn load(cfg: Config, force: bool) -> Result<Self> {
-        fs::create_dir_all(&cfg.cache)?;
+        let index_cache = if cfg
+            .data
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n == "generations")
+        {
+            cfg.cache
+                .join("search-generations")
+                .join(cfg.data.file_name().unwrap())
+        } else {
+            cfg.cache.clone()
+        };
+        fs::create_dir_all(&index_cache)?;
         let guard = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(cfg.cache.join("prepare.lock"))?;
+            .open(index_cache.join("prepare.lock"))?;
         fs2::FileExt::lock_exclusive(&guard)?;
         let key = assets::fingerprint(&cfg)?;
-        let snap = cfg.cache.join("search.bin");
-        let text_path = cfg.cache.join("text.sqlite");
-        let manifest = cfg.cache.join("cache.json");
+        let snap = index_cache.join("search.bin");
+        let text_path = index_cache.join("text.sqlite");
+        let manifest = index_cache.join("cache.json");
         let cached = (|| -> Result<Snapshot> {
             let m: CacheManifest = serde_json::from_slice(&fs::read(&manifest)?)?;
             ensure!(
-                !force && m.version == 1 && m.fingerprint == key,
+                !force && m.version == SEARCH_CACHE_VERSION && m.fingerprint == key,
                 "Stale cache"
             );
             ensure!(
@@ -249,7 +268,7 @@ impl Engine {
                     newest: Vec::new(),
                     title_order: Vec::new(),
                 };
-                let tmp = tempfile::NamedTempFile::new_in(&cfg.cache)?;
+                let tmp = tempfile::NamedTempFile::new_in(&index_cache)?;
                 let mut text = Connection::open(tmp.path())?;
                 text.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-16384; CREATE VIRTUAL TABLE search_text USING fts5(names,maker,tokenize='trigram case_sensitive 1');")?;
                 let tx = text.transaction()?;
@@ -264,8 +283,14 @@ impl Engine {
                             "NULL".into()
                         }
                     };
+                    // Generated translations can carry the original's availability.
+                    let unavailable = format!(
+                        "{} IN (-1,0) AND {} IS NULL",
+                        optional("inservice"),
+                        optional("originalWorkno")
+                    );
                     let sql = format!(
-                        "SELECT [index],COALESCE(name,''),COALESCE(maker,''),COALESCE(tags,''),COALESCE(registDate,''),COALESCE(dlCount,0),COALESCE(ageCategory,0),COALESCE(type,''),COALESCE(options,''),COALESCE(rate,0),{},{},{} FROM maniax ORDER BY [index]",
+                        "SELECT [index],COALESCE(name,''),COALESCE(maker,''),COALESCE(tags,''),COALESCE(registDate,''),COALESCE(dlCount,0),CASE WHEN {unavailable} THEN 0 ELSE COALESCE(ageCategory,0) END,COALESCE(type,''),COALESCE(options,''),COALESCE(rate,0),{},{},{} FROM maniax ORDER BY [index]",
                         optional("name_ENG"),
                         optional("name_CHI_HANT"),
                         optional("name_CHI_HANS")
@@ -284,18 +309,15 @@ impl Engine {
                                 names.push(fold(&s));
                             }
                         }
-                        let mut valid = true;
                         let mut tags = Vec::new();
                         for tag in raw_tags.split('#').filter(|x| !x.is_empty()) {
                             data.genres.entry(tag.into()).or_default().insert(i);
                             if let Some(k) = index.get(tag) {
                                 tags.push(*k);
-                            } else {
-                                valid = false;
                             }
                         }
                         let mut norms = [0.; 4];
-                        if valid && !tags.is_empty() {
+                        if !tags.is_empty() {
                             for (mode, norm) in norms.iter_mut().enumerate() {
                                 let mut sum = 0.;
                                 for &a in &tags {
@@ -352,12 +374,12 @@ impl Engine {
                         .cmp(&data.works[b as usize].name)
                         .then(a.cmp(&b))
                 });
-                let mut file = tempfile::NamedTempFile::new_in(&cfg.cache)?;
+                let mut file = tempfile::NamedTempFile::new_in(&index_cache)?;
                 bincode::serialize_into(&mut file, &data)?;
                 file.flush()?;
                 file.as_file().sync_all()?;
                 let m = CacheManifest {
-                    version: 1,
+                    version: SEARCH_CACHE_VERSION,
                     fingerprint: key,
                     snapshot_sha: assets::file_digest(file.path())?,
                     text_sha: assets::file_digest(tmp.path())?,
@@ -385,6 +407,7 @@ impl Engine {
         let engine = Self {
             title_rank,
             titles: Mutex::new(crate::titles::TitleIndex::empty()?),
+            reviews: Default::default(),
             data,
             cfg,
             genre_json,
@@ -396,6 +419,10 @@ impl Engine {
             flights: Mutex::default(),
         };
         engine.refresh_titles()?;
+        match crate::reviewer::Index::load(&engine) {
+            Ok(index) => *engine.reviews.write().unwrap() = index,
+            Err(error) => eprintln!("Reviewer tags are unavailable: {error:#}"),
+        }
         Ok(engine)
     }
     pub fn reload_titles(&self) -> Result<()> {
@@ -489,7 +516,7 @@ impl Engine {
         }
         Ok(())
     }
-    fn eligible(&self, p: &Params) -> Result<RoaringBitmap> {
+    fn eligible(&self, p: &Params, reviews: &crate::reviewer::Index) -> Result<RoaringBitmap> {
         let mut result = RoaringBitmap::new();
         for (i, b) in p.ages.bytes().enumerate() {
             if b == b'1' || p.ages == "000" {
@@ -507,14 +534,25 @@ impl Engine {
             result &= selected;
         }
         for g in split(&p.included_genres) {
-            if let Some(ids) = self.data.genres.get(&g) {
-                result &= ids;
+            let catalogue = self.data.genres.get(&g);
+            let voted = if p.reviewer_filters {
+                reviews.filters.get(&g)
             } else {
-                result.clear();
+                None
+            };
+            match (catalogue, voted) {
+                (Some(tags), Some(votes)) => result &= tags | votes,
+                (Some(tags), None) | (None, Some(tags)) => result &= tags,
+                (None, None) => result.clear(),
             }
         }
         for g in split(&p.excluded_genres) {
             if let Some(ids) = self.data.genres.get(&g) {
+                result -= ids;
+            }
+            if p.reviewer_filters
+                && let Some(ids) = reviews.filters.get(&g)
+            {
                 result -= ids;
             }
         }
@@ -614,9 +652,29 @@ impl Engine {
         ] {
             *value = Some(split(value).join("+"));
         }
+        let scoring = !split(&canonical.genres).is_empty();
+        let hard_filters = !split(&canonical.included_genres).is_empty()
+            || !split(&canonical.excluded_genres).is_empty();
+        canonical.reviewer_similarity &= scoring;
+        canonical.reviewer_filters &= hard_filters;
+        let reviews = self.reviews.read().unwrap();
+        let review_revision = if canonical.reviewer_similarity {
+            reviews.revision
+        } else {
+            0
+        };
+        let filter_revision = if canonical.reviewer_filters {
+            reviews.filter_revision
+        } else {
+            0
+        };
+        let title_revision = if canonical.q.is_empty() {
+            0
+        } else {
+            lock(&self.titles).revision
+        };
         let key = format!(
-            "{}:{}",
-            lock(&self.titles).revision,
+            "{title_revision}:{review_revision}:{filter_revision}:{}",
             serde_json::to_string(&canonical)?
         );
         if let Some(r) = lock(&self.cache).get(&key) {
@@ -627,7 +685,11 @@ impl Engine {
             .or_insert_with(|| Arc::new(OnceLock::new()))
             .clone();
         let result = cell
-            .get_or_init(|| self.compute(p).map(Arc::new).map_err(|e| e.to_string()))
+            .get_or_init(|| {
+                self.compute(p, &reviews)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            })
             .clone();
         if let Ok(r) = &result {
             lock(&self.cache).insert(key.clone(), r.clone());
@@ -639,6 +701,7 @@ impl Engine {
         &'a self,
         p: &'a Params,
         selected: &[String],
+        reviews: &'a crate::reviewer::Index,
     ) -> Result<impl Fn(u32) -> Option<f64> + 'a> {
         let n = self.data.genre_ids.len();
         let mode = p.weight_func as usize - 1;
@@ -667,10 +730,31 @@ impl Engine {
         Ok(move |i| {
             let w = &self.data.works[i as usize];
             let norm = w.norms[mode];
-            if norm <= 0. || !norm.is_finite() {
-                return None;
-            }
-            let mut score = w.tags.iter().map(|&g| dots[g as usize]).sum::<f64>() / norm;
+            let catalogue = (norm > 0. && norm.is_finite())
+                .then(|| w.tags.iter().map(|&g| dots[g as usize]).sum::<f64>() / norm);
+            let reviewer = p
+                .reviewer_similarity
+                .then(|| reviews.works.get(&i))
+                .flatten()
+                .and_then(|profile| {
+                    let norm = profile.norms[mode];
+                    (norm > 0. && norm.is_finite()).then(|| {
+                        (
+                            profile
+                                .vector
+                                .iter()
+                                .map(|&(genre, weight)| dots[genre] * weight)
+                                .sum::<f64>()
+                                / norm,
+                            profile.share,
+                        )
+                    })
+                });
+            let mut score = match (catalogue, reviewer) {
+                (Some(base), Some((voted, share))) => base * (1. - share) + voted * share,
+                (None, Some((voted, share))) => voted * share,
+                (base, None) => base?,
+            };
             if p.dlcount != 50 {
                 let sigma = 2. * p.dlcount as f64 / 50. - 2.;
                 let y = (w.downloads + 1.).log10() - 2.09;
@@ -679,14 +763,14 @@ impl Engine {
             score.is_finite().then_some(score)
         })
     }
-    fn compute(&self, p: &Params) -> Result<Ranked> {
-        let mut eligible = self.eligible(p)?;
+    fn compute(&self, p: &Params, reviews: &crate::reviewer::Index) -> Result<Ranked> {
+        let mut eligible = self.eligible(p, reviews)?;
         let selected = split(&p.genres);
         if !selected.is_empty() {
             if let Some(i) = p.rj_id.as_ref().and_then(|s| self.ids.get(s)) {
                 eligible.remove(*i);
             }
-            let score = self.scorer(p, &selected)?;
+            let score = self.scorer(p, &selected, reviews)?;
             let mut scored: Vec<_> = eligible
                 .iter()
                 .filter_map(|i| score(i).map(|v| (i, v)))
@@ -754,7 +838,8 @@ impl Engine {
     }
     pub fn random(&self, p: &Params, rng: &mut impl rand::Rng) -> Result<Vec<(u32, Option<f64>)>> {
         use rand::seq::index::sample;
-        let eligible = self.eligible(p)?;
+        let reviews = self.reviews.read().unwrap();
+        let eligible = self.eligible(p, &reviews)?;
         let len = eligible.len() as usize;
         let count = (p.count as usize).min(len);
         let mut picks: Vec<_> = sample(rng, len, count)
@@ -763,7 +848,7 @@ impl Engine {
             .collect();
         let selected = split(&p.genres);
         if !selected.is_empty() {
-            let score = self.scorer(p, &selected)?;
+            let score = self.scorer(p, &selected, &reviews)?;
             for (i, value) in &mut picks {
                 *value = score(*i);
             }
@@ -780,6 +865,7 @@ impl Engine {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let reviews = self.reviews.read().unwrap();
         let db = lock(&self.db);
         let present = columns(&db)?;
         let required = [
@@ -921,13 +1007,17 @@ impl Engine {
                 obj.insert("titleToggle".into(), toggle.into());
             }
             if let Some(id) = obj.get("index").and_then(|v| v.as_str()) {
-                result.insert(id.into(), obj.into());
+                let id = id.to_owned();
+                if let Some(profile) = self.ids.get(&id).and_then(|id| reviews.works.get(id)) {
+                    obj.insert("reviewerTags".into(), serde_json::json!(profile.tags));
+                }
+                result.insert(id, obj.into());
             }
         }
         Ok(result)
     }
 }
-fn columns(db: &Connection) -> Result<Vec<String>> {
+pub(crate) fn columns(db: &Connection) -> Result<Vec<String>> {
     Ok(db
         .prepare("PRAGMA table_info(maniax)")?
         .query_map([], |r| r.get(1))?
@@ -1082,6 +1172,140 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn reviewer_votes_affect_similarity_and_only_opt_in_filters() {
+        use rand::{SeedableRng, rngs::StdRng};
+        use std::collections::BTreeMap;
+        let (_dir, engine, _) = fixture();
+        let work = engine.ids["BJ000004"];
+        let p = Params {
+            genres: Some("003".into()),
+            count: 5,
+            ..Default::default()
+        };
+        let before = engine.ranked(&p).unwrap();
+        assert!(!before.ids.contains(&work));
+        {
+            let mut reviews = engine.reviews.write().unwrap();
+            reviews.replace(work, BTreeMap::from([("003".into(), 10)]), &engine);
+            reviews.replace(
+                engine.ids["BJ000005"],
+                BTreeMap::from([("003".into(), 9)]),
+                &engine,
+            );
+        }
+        let ranked = engine.ranked(&p).unwrap();
+        let i = ranked.ids.iter().position(|&id| id == work).unwrap();
+        assert!((ranked.scores.as_ref().unwrap()[i] - 0.15).abs() < 1e-12);
+        let off = Params {
+            reviewer_similarity: false,
+            ..p.clone()
+        };
+        assert_eq!(engine.ranked(&off).unwrap().ids, before.ids);
+        assert_eq!(engine.ranked(&off).unwrap().scores, before.scores);
+        let mut picks = engine.random(&p, &mut StdRng::seed_from_u64(42)).unwrap();
+        assert!(
+            (picks.iter().find(|(id, _)| *id == work).unwrap().1.unwrap() - 0.15).abs() < 1e-12
+        );
+        picks.sort_unstable_by_key(|entry| entry.0);
+        let mut unweighted = engine.random(&off, &mut StdRng::seed_from_u64(42)).unwrap();
+        unweighted.sort_unstable_by_key(|entry| entry.0);
+        assert!(picks.iter().map(|p| p.0).eq(unweighted.iter().map(|p| p.0)));
+
+        let required = Params {
+            included_genres: Some("003".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            engine.ranked(&required).unwrap().ids,
+            [engine.ids["BJ000002"]]
+        );
+        let opted_in = Params {
+            reviewer_filters: true,
+            ..required
+        };
+        assert_eq!(
+            engine.ranked(&opted_in).unwrap().ids,
+            [engine.ids["BJ000002"], work]
+        );
+        let excluded = Params {
+            excluded_genres: opted_in.included_genres,
+            reviewer_filters: true,
+            ..Default::default()
+        };
+        let allowed = &engine.ranked(&excluded).unwrap().ids;
+        assert!(!allowed.contains(&work));
+        assert!(allowed.contains(&engine.ids["BJ000005"]));
+        let cards = engine.hydrate(&["BJ000004".into()], &[], false).unwrap();
+        assert_eq!(
+            cards["BJ000004"]["reviewerTags"],
+            json!([{"id":"003","votes":10}])
+        );
+    }
+
+    #[test]
+    fn known_unavailable_works_are_skipped_by_search_and_random() {
+        let (_dir, engine, _) = fixture();
+        let cfg = engine.cfg.clone();
+        drop(engine);
+        let db = Connection::open(cfg.database()).unwrap();
+        db.execute_batch(
+            "ALTER TABLE maniax ADD COLUMN inservice INTEGER;
+             ALTER TABLE maniax ADD COLUMN originalWorkno TEXT;
+             UPDATE maniax SET inservice=-1 WHERE [index]='BJ000001';
+             UPDATE maniax SET inservice=0 WHERE [index]='BJ000002';
+             UPDATE maniax SET inservice=-1, originalWorkno='BJ000001' WHERE [index]='BJ000003';",
+        )
+        .unwrap();
+        let engine = Engine::load(cfg, true).unwrap();
+        let params = Params::default();
+        let expected = ["BJ000003", "BJ000004", "BJ000005"].map(|id| engine.ids[id]);
+        assert_eq!(engine.ranked(&params).unwrap().ids, expected);
+        let exact = Params {
+            q: "BJ000001".into(),
+            field: "id".into(),
+            ..params.clone()
+        };
+        assert!(engine.ranked(&exact).unwrap().ids.is_empty());
+        let mut random: Vec<_> = engine
+            .random(&params, &mut rand::rng())
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        random.sort_unstable();
+        assert_eq!(random, expected);
+        let work = engine.hydrate(&["BJ000001".into()], &[], false).unwrap();
+        assert!(work.contains_key("BJ000001"));
+    }
+
+    #[test]
+    fn low_vote_changes_keep_the_hard_filter_ranking_cached() {
+        let (_dir, engine, _) = fixture();
+        let params = Params {
+            included_genres: Some("003".into()),
+            reviewer_filters: true,
+            ..Default::default()
+        };
+        let browse = Params::default();
+        let original = engine.ranked(&params).unwrap();
+        let browse_order = engine.ranked(&browse).unwrap();
+        let work = engine.ids["BJ000004"];
+        engine
+            .reviews
+            .write()
+            .unwrap()
+            .replace(work, [("003".into(), 9)].into(), &engine);
+        assert!(Arc::ptr_eq(&original, &engine.ranked(&params).unwrap()));
+        engine
+            .reviews
+            .write()
+            .unwrap()
+            .replace(work, [("003".into(), 10)].into(), &engine);
+        assert!(engine.ranked(&params).unwrap().ids.contains(&work));
+        assert!(Arc::ptr_eq(&browse_order, &engine.ranked(&browse).unwrap()));
+    }
+
     #[test]
     fn filters_and_tagless_browse() {
         let (_dir, e, _) = fixture();
